@@ -1,0 +1,175 @@
+/**
+ * ブックマークレットまたはデータ取り込み時に受け取る生ペイロード
+ */
+export interface ImportPayload {
+  /** 取得元URL（日次/週次判定および銘柄コード抽出に使用） */
+  sourceUrl: string;
+  /** ページタイトル（銘柄コード・銘柄名抽出に使用） */
+  pageTitle: string;
+  /** テーブルのヘッダー行（列位置の自動判別に使用） */
+  headers: string[];
+  /** テーブルのデータ行（文字列配列） */
+  rows: string[][];
+}
+
+/**
+ * 1営業日分の日次信用残レコード（localStorage保存単位）
+ */
+export interface DailyMarginRecord {
+  /** "YYYY-MM-DD" 形式の日付（マージ用の一意キー） */
+  date: string;
+  /** "MM/DD" 形式の表示用日付 */
+  displayDate: string;
+  /** 終値（円） */
+  close: number;
+  /** 信用倍率（倍） */
+  ratio: number;
+  /** 売り残（株） */
+  sellShares: number;
+  /** 売り残（円） */
+  sellAmt: number;
+  /** 買い残（株） */
+  buyShares: number;
+  /** 買い残（円） */
+  buyAmt: number;
+}
+
+/**
+ * 各種指標を算出した日次信用残レコード
+ */
+export interface CalculatedMarginRecord extends DailyMarginRecord {
+  /** 買残 平均建値（円） */
+  buyAvg: number | null;
+  /** 売残 平均建値（円） */
+  sellAvg: number | null;
+  /** 買方 含み損益率（%） */
+  buyPnL: number | null;
+  /** 売方 含み損益率（%） */
+  sellPnL: number | null;
+  /** 買残 前営業日比（株） */
+  deltaBuyShares: number | null;
+  /** 買残 前営業日比（円） */
+  deltaBuyAmt: number | null;
+  /** 売残 前営業日比（株） */
+  deltaSellShares: number | null;
+  /** 売残 前営業日比（円） */
+  deltaSellAmt: number | null;
+  /** 推定増減単価・買（円） */
+  estBuyPrice: number | null;
+  /** 推定増減単価・売（円） */
+  estSellPrice: number | null;
+}
+
+/**
+ * 銘柄単位のストア構造
+ */
+export interface StockStore {
+  /** 銘柄コード（例: "9984"） */
+  code: string;
+  /** 銘柄名（例: "ソフトバンクグループ"） */
+  name: string;
+  /** 最終更新日時（ISO 8601） */
+  updatedAt: string;
+  /** key = date ("YYYY-MM-DD") */
+  records: Record<string, DailyMarginRecord>;
+}
+
+/**
+ * localStorage 全体の型（key = StockStore.code）
+ */
+export type AppStorage = Record<string, StockStore>;
+
+/**
+ * 期間フィルター選択肢
+ */
+export type PeriodOption = '10d' | '30d' | '60d' | 'all';
+
+/**
+ * パース済み取り込みデータ
+ */
+export interface ParsedImportResult {
+  code: string;
+  name: string;
+  records: DailyMarginRecord[];
+}
+
+/**
+ * マージ保存結果
+ */
+export interface MergeResult {
+  store: StockStore;
+  totalImported: number;
+  addedCount: number;
+  updatedCount: number;
+}
+
+/**
+ * KPIサマリーデータ
+ */
+export interface KpiSummary {
+  startDate: string;
+  latestDate: string;
+  startDisplayDate: string;
+  latestDisplayDate: string;
+  recordCount: number;
+  buyAvg: number | null;
+  buyAvgDiff: number | null;
+  buyAvgDiffPct: number | null;
+  buyPnL: number | null;
+  sellAvg: number | null;
+  sellAvgDiff: number | null;
+  sellAvgDiffPct: number | null;
+  sellPnL: number | null;
+  close: number;
+  closeDiff: number;
+  closeDiffPct: number;
+  minClose: number;
+  maxClose: number;
+  ratio: number;
+  ratioDiff: number;
+  buyShares: number;
+  sellShares: number;
+}
+
+export type DiagnosisTone = 'danger' | 'warning' | 'neutral' | 'positive';
+
+export interface FocusLineInfo {
+  label: string;
+  roleDescription: string;
+  price: number | null;
+  diffFromClose: number | null;
+  diffPctFromClose: number | null;
+}
+
+/**
+ * ルールベース自動診断結果
+ */
+export interface DiagnosisResult {
+  supplyBalance: {
+    label: string;
+    tone: DiagnosisTone;
+  };
+  buyStatus: {
+    label: string;
+    tone: DiagnosisTone;
+  };
+  sellStatus: {
+    label: string;
+    tone: DiagnosisTone;
+  };
+  focusLines: {
+    buyAvgLine: FocusLineInfo;
+    sellAvgLine: FocusLineInfo;
+  };
+  summaryBullets: string[];
+  disclaimer: string;
+}
+
+/**
+ * トースト通知メッセージ
+ */
+export interface ToastMessage {
+  id: string;
+  type: 'success' | 'error' | 'info';
+  message: string;
+}
