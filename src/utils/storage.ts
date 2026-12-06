@@ -1,5 +1,6 @@
 import type {
   AppStorage,
+  CloudSyncConfig,
   DailyMarginRecord,
   MergeResult,
   ParsedImportResult,
@@ -8,6 +9,7 @@ import type {
 
 export const STORAGE_KEY = 'margin_lens_stocks_v1';
 export const ACTIVE_CODE_STORAGE_KEY = 'margin_lens_active_code_v1';
+export const CLOUD_SYNC_CONFIG_KEY = 'margin_lens_cloud_sync_v1';
 
 /**
  * 最後に選択されていた銘柄コードを読み込む
@@ -84,6 +86,10 @@ export function mergeStockRecords(
     updatedAt: nowIso,
     records: baseRecords,
   };
+  const resolvedSourceUrl = incoming.sourceUrl?.trim() || existing?.sourceUrl;
+  if (resolvedSourceUrl) {
+    store.sourceUrl = resolvedSourceUrl;
+  }
 
   return {
     store,
@@ -91,6 +97,116 @@ export function mergeStockRecords(
     addedCount,
     updatedCount,
   };
+}
+
+/**
+ * 2つの StockStore（ローカルとリモート）を日付キー（YYYY-MM-DD）単位で非破壊マージする
+ */
+function mergeStockStorePair(localStore: StockStore, remoteStore: StockStore): StockStore {
+  const localNewer = (localStore.updatedAt || '') >= (remoteStore.updatedAt || '');
+  const older = localNewer ? remoteStore.records : localStore.records;
+  const newer = localNewer ? localStore.records : remoteStore.records;
+
+  const mergedRecords: Record<string, DailyMarginRecord> = {
+    ...older,
+    ...newer,
+  };
+
+  const code = localStore.code || remoteStore.code;
+  const primaryName = localNewer ? localStore.name : remoteStore.name;
+  const fallbackName = localNewer ? remoteStore.name : localStore.name;
+  const resolvedName =
+    primaryName && primaryName !== code
+      ? primaryName
+      : fallbackName && fallbackName !== code
+        ? fallbackName
+        : primaryName || fallbackName || code;
+
+  const resolvedSourceUrl = localNewer
+    ? localStore.sourceUrl || remoteStore.sourceUrl
+    : remoteStore.sourceUrl || localStore.sourceUrl;
+
+  const merged: StockStore = {
+    code,
+    name: resolvedName,
+    updatedAt: localNewer ? localStore.updatedAt : remoteStore.updatedAt,
+    records: mergedRecords,
+  };
+  if (resolvedSourceUrl) {
+    merged.sourceUrl = resolvedSourceUrl;
+  }
+  return merged;
+}
+
+/**
+ * ローカルとリモートの AppStorage を全銘柄・全日付キーでマージする純粋関数
+ */
+export function mergeAppStorages(local: AppStorage, remote: AppStorage): AppStorage {
+  const merged: AppStorage = {};
+  const allCodes = new Set([...Object.keys(remote), ...Object.keys(local)]);
+
+  for (const code of allCodes) {
+    const localStore = local[code];
+    const remoteStore = remote[code];
+    if (localStore && remoteStore) {
+      merged[code] = mergeStockStorePair(localStore, remoteStore);
+    } else if (localStore) {
+      merged[code] = localStore;
+    } else if (remoteStore) {
+      merged[code] = remoteStore;
+    }
+  }
+
+  return merged;
+}
+
+/**
+ * Google ドライブ同期設定を読み込む
+ */
+export function loadSyncConfig(): CloudSyncConfig | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return null;
+    }
+    const raw = window.localStorage.getItem(CLOUD_SYNC_CONFIG_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<CloudSyncConfig>;
+    if (!parsed || typeof parsed.gasUrl !== 'string' || typeof parsed.token !== 'string') {
+      return null;
+    }
+    if (!parsed.gasUrl.trim() || !parsed.token.trim()) {
+      return null;
+    }
+    return {
+      gasUrl: parsed.gasUrl.trim(),
+      token: parsed.token.trim(),
+      autoSync: parsed.autoSync !== false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Google ドライブ同期設定を保存する
+ */
+export function saveSyncConfig(config: CloudSyncConfig): void {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return;
+  }
+  window.localStorage.setItem(CLOUD_SYNC_CONFIG_KEY, JSON.stringify(config));
+}
+
+/**
+ * Google ドライブ同期設定を削除する
+ */
+export function clearSyncConfig(): void {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return;
+  }
+  window.localStorage.removeItem(CLOUD_SYNC_CONFIG_KEY);
 }
 
 /**

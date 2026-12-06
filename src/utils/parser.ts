@@ -455,7 +455,12 @@ export function parseImportPayload(
     referenceDate,
   });
 
-  return { code, name, records };
+  return {
+    code,
+    name,
+    sourceUrl: payload.sourceUrl ? payload.sourceUrl.trim() : undefined,
+    records,
+  };
 }
 
 /**
@@ -511,6 +516,48 @@ export function parseHashImport(
   }
 
   return parseImportPayload(parsedJson as ImportPayload, referenceDate);
+}
+
+/**
+ * URLハッシュ（#sync=...）から Google ドライブ同期設定（gasUrl, token）を解析する。
+ * #sync= で始まらない場合は null を返す。
+ */
+export function parseHashSyncConfig(
+  hash: string
+): { gasUrl: string; token: string } | null {
+  const trimmed = (hash || '').trim();
+  if (!trimmed.startsWith('#sync=')) {
+    return null;
+  }
+
+  const rawToken = trimmed.slice('#sync='.length);
+  if (!rawToken) {
+    throw new MarginParseError('同期設定リンクのデータが空です。');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decodeURIComponent(rawToken));
+  } catch {
+    throw new MarginParseError('同期設定リンクを解析できませんでした。');
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new MarginParseError('同期設定リンクの形式が不正です。');
+  }
+
+  const obj = parsed as { gasUrl?: unknown; token?: unknown };
+  const gasUrl = typeof obj.gasUrl === 'string' ? obj.gasUrl.trim() : '';
+  const token = typeof obj.token === 'string' ? obj.token.trim() : '';
+
+  if (!gasUrl || !/^https:\/\/script\.google\.com\//i.test(gasUrl)) {
+    throw new MarginParseError('同期設定リンク内の GAS ウェブアプリURLが不正です。');
+  }
+  if (!token) {
+    throw new MarginParseError('同期設定リンク内の合言葉が空です。');
+  }
+
+  return { gasUrl, token };
 }
 
 /**

@@ -1,15 +1,27 @@
-import { Bookmark, ClipboardPaste, Download, LineChart, Trash2 } from 'lucide-react';
+import {
+  Bookmark,
+  ClipboardPaste,
+  Cloud,
+  Download,
+  LineChart,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import { useState } from 'react';
-import type { StockStore } from '../types/margin';
+import type { CloudSyncConfig, StockStore, SyncStatus } from '../types/margin';
 
 interface HeaderProps {
   stocks: StockStore[];
   activeStock: StockStore | null;
   activeDateRange: { start: string; end: string; count: number } | null;
+  syncConfig: CloudSyncConfig | null;
+  syncStatus: SyncStatus;
   onSelectStock: (code: string) => void;
   onDeleteStock: (code: string) => void;
   onOpenPasteModal: () => void;
   onOpenBookmarklet: () => void;
+  onOpenSyncModal: () => void;
+  onManualSync: () => void;
   onExportCsv: () => void;
 }
 
@@ -17,10 +29,14 @@ export function Header({
   stocks,
   activeStock,
   activeDateRange,
+  syncConfig,
+  syncStatus,
   onSelectStock,
   onDeleteStock,
   onOpenPasteModal,
   onOpenBookmarklet,
+  onOpenSyncModal,
+  onManualSync,
   onExportCsv,
 }: HeaderProps) {
   const [confirmDeleteCode, setConfirmDeleteCode] = useState<string | null>(null);
@@ -31,6 +47,22 @@ export function Header({
       setConfirmDeleteCode(null);
     }
   };
+
+  const syncButtonStyle = !syncConfig
+    ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300'
+    : syncStatus === 'error'
+      ? 'border-rose-500/50 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
+      : syncStatus === 'syncing'
+        ? 'border-sky-500/50 bg-sky-500/10 text-sky-300'
+        : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20';
+
+  const syncLabel = !syncConfig
+    ? 'ドライブ同期'
+    : syncStatus === 'error'
+      ? '同期エラー'
+      : syncStatus === 'syncing'
+        ? '同期中...'
+        : 'ドライブ同期済';
 
   return (
     <>
@@ -65,7 +97,7 @@ export function Header({
             )}
           </div>
 
-          {/* 右側：銘柄切替・削除・貼り付け・CSV出力 */}
+          {/* 右側：銘柄切替・削除・貼り付け・CSV出力・ブックマークレット・ドライブ同期 */}
           <div className="flex flex-wrap items-center gap-2">
             {stocks.length > 0 && activeStock && (
               <div className="flex items-center gap-1.5">
@@ -124,6 +156,32 @@ export function Header({
               <Bookmark className="h-4 w-4 text-sky-400" />
               ブックマークレット
             </button>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onOpenSyncModal}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition sm:text-sm ${syncButtonStyle}`}
+              >
+                <Cloud className="h-4 w-4" />
+                {syncLabel}
+              </button>
+
+              {syncConfig && (
+                <button
+                  type="button"
+                  onClick={onManualSync}
+                  disabled={syncStatus === 'syncing'}
+                  title="Google ドライブと今すぐ同期"
+                  aria-label="Google ドライブと今すぐ同期"
+                  className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-4 w-4 ${syncStatus === 'syncing' ? 'animate-spin text-sky-400' : ''}`}
+                  />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </header>
@@ -145,7 +203,9 @@ export function Header({
                 {activeStock.code} {activeStock.name}
               </span>
               の保存済み日次データ（{Object.keys(activeStock.records).length}
-              件）をブラウザから削除しますか？この操作は取り消せません。
+              件）をブラウザから削除しますか？
+              {syncConfig ? '（Google ドライブ側のデータからも削除されます）' : ''}
+              この操作は取り消せません。
             </p>
             <div className="mt-6 flex justify-end gap-2.5">
               <button

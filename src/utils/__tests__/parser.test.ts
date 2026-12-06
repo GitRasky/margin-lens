@@ -6,6 +6,7 @@ import {
   extractStockInfo,
   MarginParseError,
   parseHashImport,
+  parseHashSyncConfig,
   parseImportPayload,
   parsePastedText,
 } from '../parser';
@@ -333,9 +334,51 @@ describe('parseImportPayload（2段ヘッダーJSONフォールバック）', ()
     };
     const parsed = parseImportPayload(twoRowPayload);
     expect(parsed.code).toBe('9984');
+    expect(parsed.sourceUrl).toBe('https://kabutan.jp/stock/kabuka?code=9984&ashi=day');
     expect(parsed.records).toHaveLength(1);
     expect(parsed.records[0].date).toBe('2026-12-03');
     expect(parsed.records[0].buyAmt).toBe(170880626390);
     expect(parsed.records[0].ratio).toBe(5.21);
+  });
+});
+
+describe('parseHashSyncConfig', () => {
+  it('有効な #sync= ハッシュから GAS URL と合言葉を抽出する', () => {
+    const hash =
+      '#sync=' +
+      encodeURIComponent(
+        JSON.stringify({
+          gasUrl: 'https://script.google.com/macros/s/AKfycbxTest123/exec',
+          token: 'my-secret-token',
+        })
+      );
+    expect(parseHashSyncConfig(hash)).toEqual({
+      gasUrl: 'https://script.google.com/macros/s/AKfycbxTest123/exec',
+      token: 'my-secret-token',
+    });
+  });
+
+  it('#sync= 以外のハッシュは null を返す', () => {
+    expect(parseHashSyncConfig('')).toBeNull();
+    expect(parseHashSyncConfig('#import=abc')).toBeNull();
+  });
+
+  it('不正なURLまたは空トークンの場合は MarginParseError を投げる', () => {
+    const badUrlHash =
+      '#sync=' +
+      encodeURIComponent(
+        JSON.stringify({ gasUrl: 'https://evil.example.com/exec', token: 'abc' })
+      );
+    expect(() => parseHashSyncConfig(badUrlHash)).toThrowError(MarginParseError);
+
+    const emptyTokenHash =
+      '#sync=' +
+      encodeURIComponent(
+        JSON.stringify({
+          gasUrl: 'https://script.google.com/macros/s/AKfycbxTest123/exec',
+          token: '   ',
+        })
+      );
+    expect(() => parseHashSyncConfig(emptyTokenHash)).toThrowError(MarginParseError);
   });
 });

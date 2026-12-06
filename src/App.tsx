@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkletModal } from './components/BookmarkletModal';
+import { CloudSyncModal } from './components/CloudSyncModal';
 import { DiagnosisPanel } from './components/DiagnosisPanel';
 import { EmptyState } from './components/EmptyState';
 import { Header } from './components/Header';
@@ -14,8 +15,10 @@ import { ToastContainer } from './components/Toast';
 import { createSampleSoftBankImport } from './data/sampleData';
 import type {
   AppStorage,
+  CloudSyncConfig,
   ParsedImportResult,
   PeriodOption,
+  SyncStatus,
   ToastMessage,
 } from './types/margin';
 import {
@@ -23,13 +26,23 @@ import {
   calculateMarginRecords,
   filterByPeriod,
 } from './utils/calculator';
+import { deleteRemoteStock, syncWithRemote } from './utils/cloudSync';
 import { downloadCsv } from './utils/csvExport';
-import { MarginParseError, parseHashImport } from './utils/parser';
 import {
+  MarginParseError,
+  parseHashImport,
+  parseHashSyncConfig,
+} from './utils/parser';
+import {
+  clearSyncConfig,
   deleteStock,
   loadActiveCode,
   loadStorage,
+  loadSyncConfig,
+  mergeAppStorages,
   saveActiveCode,
+  saveStorage,
+  saveSyncConfig,
   STORAGE_KEY,
   upsertStockRecords,
 } from './utils/storage';
@@ -49,13 +62,30 @@ export function App() {
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
   const [pasteModalMode, setPasteModalMode] = useState<'current' | 'new'>('current');
   const [isBookmarkletModalOpen, setIsBookmarkletModalOpen] = useState(false);
+  const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  // 最新の storage 参照を保持し、タブ復帰時の不要な再レンダリングを防ぐ
+  const [syncConfig, setSyncConfig] = useState<CloudSyncConfig | null>(() =>
+    loadSyncConfig()
+  );
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  // 最新状態と排他フラグの Ref（イベントリスナーや非同期同期での参照用）
+  const storageRef = useRef<AppStorage>(storage);
   const storageSnapshotRef = useRef<string>(JSON.stringify(storage));
+  const syncConfigRef = useRef<CloudSyncConfig | null>(syncConfig);
+  const isSyncingRef = useRef<boolean>(false);
+
   useEffect(() => {
+    storageRef.current = storage;
     storageSnapshotRef.current = JSON.stringify(storage);
   }, [storage]);
+
+  useEffect(() => {
+    syncConfigRef.current = syncConfig;
+  }, [syncConfig]);
 
   useEffect(() => {
     saveActiveCode(activeCode);
@@ -83,53 +113,164 @@ export function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const handleImportSuccess = useCallback(
-    (parsed: ParsedImportResult) => {
-      setStorage((prevStorage) => {
-        const { storage: nextStorage, result } = upsertStockRecords(prevStorage, parsed);
-        addToast(
-          'success',
-          `(${result.store.code}) ${result.store.name} のデータ${result.totalImported}件を取り込みました（新規${result.addedCount}件・更新${result.updatedCount}件）`
-        );
-        return nextStorage;
-      });
-      setActiveCode(parsed.code);
+  /**
+   * Google ドライブ（GAS）と双方向マージ同期を行う
+   */
+  const performCloudSync = useCallback(
+    async (
+      config: CloudSyncConfig,
+      baseStorage?: AppStorage,
+      options: { showSuccessToast?: boolean; showErrorToast?: boolean } = {}
+    ) => {
+      if (isSyncingRef.current) {
+        return;
+      }
+      isSyncingRef.current = true;
+      setSyncStatus('syncing');
+      setSyncError(null);
+
+      try {
+        const targetLocal = baseStorage ?? storageRef.current;
+        const remoteMerged = await syncWithRemote(config, targetLocal);
+        // 通信中にローカル側へ取り込まれたデータも取りこぼさないよう再マージ
+        const finalMerged = mergeAppStorages(storageRef.current, remoteMerged);
+        saveStorage(finalMerged);
+        storageRef.current = finalMerged;
+        storageSnapshotRef.current = JSON.stringify(finalMerged);
+        setStorage(finalMerged);
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toISOString());
+
+        if (options.showSuccessToast) {
+          addToast(
+            'success',
+            `Google ドライブと同期しました（全${Object.keys(finalMerged).length}銘柄）`
+          );
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Google ドライブとの同期に失敗しました。';
+        setSyncStatus('error');
+        setSyncError(msg);
+        if (options.showErrorToast) {
+          addToast('error', `同期エラー: ${msg}`);
+        }
+      } finally {
+        isSyncingRef.current = false;
+      }
     },
     [addToast]
   );
 
-  // URLハッシュ（#import=...）からの自動取り込み処理
-  const processHashImport = useCallback(() => {
+  const handleImportSuccess = useCallback(
+    (parsed: ParsedImportResult) => {
+      const { storage: nextStorage, result } = upsertStockRecords(
+        storageRef.current,
+        parsed
+      );
+      storageRef.current = nextStorage;
+      storageSnapshotRef.current = JSON.stringify(nextStorage);
+      setStorage(nextStorage);
+      setActiveCode(parsed.code);
+
+      addToast(
+        'success',
+        `(${result.store.code}) ${result.store.name} のデータ${result.totalImported}件を取り込みました（新規${result.addedCount}件・更新${result.updatedCount}件）`
+      );
+
+      const cfg = syncConfigRef.current;
+      if (cfg?.autoSync) {
+        void performCloudSync(cfg, nextStorage);
+      }
+    },
+    [addToast, performCloudSync]
+  );
+
+  // URLハッシュ（#import=... / #sync=...）からの自動取り込み・同期設定処理
+  const processHash = useCallback(() => {
     const hash = window.location.hash;
-    if (!hash || !hash.startsWith('#import=')) {
-      return;
+    if (!hash) {
+      return false;
     }
 
-    try {
-      const parsed = parseHashImport(hash);
-      if (parsed) {
-        handleImportSuccess(parsed);
+    if (hash.startsWith('#sync=')) {
+      try {
+        const parsedSync = parseHashSyncConfig(hash);
+        if (parsedSync) {
+          const nextConfig: CloudSyncConfig = {
+            gasUrl: parsedSync.gasUrl,
+            token: parsedSync.token,
+            autoSync: true,
+          };
+          saveSyncConfig(nextConfig);
+          syncConfigRef.current = nextConfig;
+          setSyncConfig(nextConfig);
+          void performCloudSync(nextConfig, storageRef.current, {
+            showSuccessToast: true,
+            showErrorToast: true,
+          });
+        }
+      } catch (err) {
+        const msg =
+          err instanceof MarginParseError || err instanceof Error
+            ? err.message
+            : '同期設定リンクの読み込みに失敗しました。';
+        addToast('error', msg);
+      } finally {
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + window.location.search
+        );
       }
-    } catch (err) {
-      const msg =
-        err instanceof MarginParseError || err instanceof Error
-          ? err.message
-          : 'URLハッシュからのデータ取り込みに失敗しました。';
-      addToast('error', msg);
-    } finally {
-      // リロード時の二重取り込み防止のためURLハッシュをクリア
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      return true;
     }
-  }, [addToast, handleImportSuccess]);
+
+    if (hash.startsWith('#import=')) {
+      try {
+        const parsed = parseHashImport(hash);
+        if (parsed) {
+          handleImportSuccess(parsed);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof MarginParseError || err instanceof Error
+            ? err.message
+            : 'URLハッシュからのデータ取り込みに失敗しました。';
+        addToast('error', msg);
+      } finally {
+        // リロード時の二重取り込み防止のためURLハッシュをクリア
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + window.location.search
+        );
+      }
+      return true;
+    }
+
+    return false;
+  }, [addToast, handleImportSuccess, performCloudSync]);
 
   useEffect(() => {
-    processHashImport();
-    window.addEventListener('hashchange', processHashImport);
+    const handledSyncHash = processHash();
+
+    // 初回起動時に #sync= 処理をしておらず、自動同期が有効なら同期を実行
+    if (!handledSyncHash && syncConfigRef.current?.autoSync) {
+      void performCloudSync(syncConfigRef.current, storageRef.current);
+    }
+
+    const handleHashChange = () => {
+      processHash();
+    };
 
     const syncFromLocalStorage = () => {
       const latest = loadStorage();
       const serialized = JSON.stringify(latest);
       if (serialized !== storageSnapshotRef.current) {
+        storageRef.current = latest;
         storageSnapshotRef.current = serialized;
         setStorage(latest);
       }
@@ -144,18 +285,23 @@ export function App() {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         syncFromLocalStorage();
+        const cfg = syncConfigRef.current;
+        if (cfg?.autoSync) {
+          void performCloudSync(cfg);
+        }
       }
     };
 
+    window.addEventListener('hashchange', handleHashChange);
     window.addEventListener('storage', handleStorageEvent);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      window.removeEventListener('hashchange', processHashImport);
+      window.removeEventListener('hashchange', handleHashChange);
       window.removeEventListener('storage', handleStorageEvent);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [processHashImport]);
+  }, [processHash, performCloudSync]);
 
   const stockList = useMemo(
     () =>
@@ -195,14 +341,66 @@ export function App() {
   }, [allCalculatedRecords]);
 
   const handleDeleteStock = (code: string) => {
-    const target = storage[code];
-    const nextStorage = deleteStock(storage, code);
+    const target = storageRef.current[code];
+    const nextStorage = deleteStock(storageRef.current, code);
+    storageRef.current = nextStorage;
+    storageSnapshotRef.current = JSON.stringify(nextStorage);
     setStorage(nextStorage);
     const remainingKeys = Object.keys(nextStorage).sort();
     setActiveCode(remainingKeys[0] ?? '');
+
     if (target) {
       addToast('info', `(${target.code}) ${target.name} のデータを削除しました。`);
     }
+
+    const cfg = syncConfigRef.current;
+    if (cfg?.autoSync) {
+      setSyncStatus('syncing');
+      void deleteRemoteStock(cfg, code)
+        .then(() => {
+          setSyncStatus('synced');
+          setLastSyncedAt(new Date().toISOString());
+        })
+        .catch((err) => {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Google ドライブ側の削除同期に失敗しました。';
+          setSyncStatus('error');
+          setSyncError(msg);
+          addToast('error', `ドライブ削除同期エラー: ${msg}`);
+        });
+    }
+  };
+
+  const handleSaveAndSyncConfig = async (nextConfig: CloudSyncConfig) => {
+    saveSyncConfig(nextConfig);
+    syncConfigRef.current = nextConfig;
+    setSyncConfig(nextConfig);
+    await performCloudSync(nextConfig, storageRef.current, {
+      showSuccessToast: true,
+      showErrorToast: true,
+    });
+  };
+
+  const handleDisconnectSync = () => {
+    clearSyncConfig();
+    syncConfigRef.current = null;
+    setSyncConfig(null);
+    setSyncStatus('idle');
+    setSyncError(null);
+    addToast('info', 'Google ドライブとの自動同期を解除しました（ローカルデータは保持されます）。');
+  };
+
+  const handleManualSync = () => {
+    if (!syncConfigRef.current) {
+      setIsSyncModalOpen(true);
+      return;
+    }
+    void performCloudSync(syncConfigRef.current, storageRef.current, {
+      showSuccessToast: true,
+      showErrorToast: true,
+    });
   };
 
   const handleLoadSample = () => {
@@ -225,10 +423,14 @@ export function App() {
         stocks={stockList}
         activeStock={activeStock}
         activeDateRange={activeDateRange}
+        syncConfig={syncConfig}
+        syncStatus={syncStatus}
         onSelectStock={handleSelectStock}
         onDeleteStock={handleDeleteStock}
         onOpenPasteModal={() => openPasteModal('current')}
         onOpenBookmarklet={() => setIsBookmarkletModalOpen(true)}
+        onOpenSyncModal={() => setIsSyncModalOpen(true)}
+        onManualSync={handleManualSync}
         onExportCsv={handleExportCsv}
       />
 
@@ -279,7 +481,19 @@ export function App() {
 
       <BookmarkletModal
         isOpen={isBookmarkletModalOpen}
+        syncConfig={syncConfig}
         onClose={() => setIsBookmarkletModalOpen(false)}
+      />
+
+      <CloudSyncModal
+        isOpen={isSyncModalOpen}
+        config={syncConfig}
+        syncStatus={syncStatus}
+        lastSyncedAt={lastSyncedAt}
+        syncError={syncError}
+        onClose={() => setIsSyncModalOpen(false)}
+        onSaveAndSync={handleSaveAndSyncConfig}
+        onDisconnect={handleDisconnectSync}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

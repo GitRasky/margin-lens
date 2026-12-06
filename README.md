@@ -95,22 +95,34 @@ javascript:(() => {
   }
   const payload = { sourceUrl: url, pageTitle: document.title, headers, rows };
   const encoded = encodeURIComponent(JSON.stringify(payload));
-  // ▼ 下記の https://YOUR_DEPLOYED_APP_URL をご自身のデプロイ先URLに差し替えてください
-  window.open('https://YOUR_DEPLOYED_APP_URL/#import=' + encoded, '_blank');
+  // ▼ 下記の https://YOUR_DEPLOYED_APP_URL をご自身のデプロイ先URLに差し替えてください（同一タブ margin_lens_tab を再利用）
+  window.open('https://YOUR_DEPLOYED_APP_URL/#import=' + encoded, 'margin_lens_tab');
 })();
 ```
 
 ### 1行コピー用（ブックマーク登録用）
 
 ```text
-javascript:(()=>{const u=location.href;if(u.includes('weekly')){alert('エラー：週次データには対応していません。「日次」タブを開いて実行してください。');return;}const t=[...document.querySelectorAll('table')].find(t=>t.innerText.includes('売り残')&&t.innerText.includes('買い残')&&t.innerText.includes('信用'));if(!t){alert('エラー：信用残テーブルが見つかりません。株探の「時系列 → 信用残 → 日次」ページで実行してください。');return;}if(t.innerText.includes('前週比')){alert('エラー：週次データ（前週比）には対応していません。「日次」タブを開いて実行してください。');return;}const r=[...t.querySelectorAll('tr')].map(tr=>[...tr.querySelectorAll('th,td')].map(c=>c.innerText.replace(/\s+/g,'').trim())).filter(r=>r.length>0);const h=r[0],d=r.slice(1),hc=r.slice(0,2).flat();const ok=(hc.some(x=>x.includes('売り残(額)'))&&hc.some(x=>x.includes('買い残(額)')))||hc.some(x=>x.includes('金額'));if(!ok){alert('エラー：金額データ（売り残(額)・買い残(額) / 金額）が含まれていないため取り込めません。日次ページか確認してください。');return;}const p={sourceUrl:u,pageTitle:document.title,headers:h,rows:d};window.open('https://YOUR_DEPLOYED_APP_URL/#import='+encodeURIComponent(JSON.stringify(p)),'_blank');})();
+javascript:(()=>{const u=location.href;if(u.includes('weekly')){alert('エラー：週次データには対応していません。「日次」タブを開いて実行してください。');return;}const t=[...document.querySelectorAll('table')].find(t=>t.innerText.includes('売り残')&&t.innerText.includes('買い残')&&t.innerText.includes('信用'));if(!t){alert('エラー：信用残テーブルが見つかりません。株探の「時系列 → 信用残 → 日次」ページで実行してください。');return;}if(t.innerText.includes('前週比')){alert('エラー：週次データ（前週比）には対応していません。「日次」タブを開いて実行してください。');return;}const r=[...t.querySelectorAll('tr')].map(tr=>[...tr.querySelectorAll('th,td')].map(c=>c.innerText.replace(/\s+/g,'').trim())).filter(r=>r.length>0);const h=r[0],d=r.slice(1),hc=r.slice(0,2).flat();const ok=(hc.some(x=>x.includes('売り残(額)'))&&hc.some(x=>x.includes('買い残(額)')))||hc.some(x=>x.includes('金額'));if(!ok){alert('エラー：金額データ（売り残(額)・買い残(額) / 金額）が含まれていないため取り込めません。日次ページか確認してください。');return;}const p={sourceUrl:u,pageTitle:document.title,headers:h,rows:d};window.open('https://YOUR_DEPLOYED_APP_URL/#import='+encodeURIComponent(JSON.stringify(p)),'margin_lens_tab');})();
 ```
 
 ### 使い方
 
 1. ブラウザのブックマークバー等で新規ブックマークを作成し、名前に `MarginLens取り込み`、URL欄に上記コード（`https://YOUR_DEPLOYED_APP_URL` を差し替えたもの）を貼り付けて保存します。
 2. 株探で任意の銘柄の **「時系列 → 信用残 → 日次」** ページを開きます（PC版・スマホ版どちらでも可）。
-3. 保存したブックマークを実行すると、MarginLens が別タブで開き、自動的にデータを取り込み・保存します。
+3. 保存したブックマークを実行すると、同じ `MarginLens` タブを再利用して開き、自動的にデータを取り込み・保存します。
+
+---
+
+## Google ドライブ自動同期＆画面遷移なし連続取り込み（GAS 連携）
+
+PC とスマホでデータを自動共通化し、複数銘柄をタブ遷移なしで連続取り込みしたい場合は、`gas/Code.gs` をご自身の Google Apps Script（GAS）として公開します。
+
+1. アプリ画面右上の **「ドライブ同期」** ボタンを開き、「合言葉」をランダム生成した状態で **「GAS コードをコピー」** をクリックします（`gas/Code.gs` に合言葉が自動反映されます）。
+2. [Google Apps Script](https://script.google.com/) で新しいプロジェクトを作成して貼り付け・保存し、「デプロイ → 新しいデプロイ → ウェブアプリ（実行：**自分** / アクセス：**全員**）」で公開します。
+3. 発行されたウェブアプリ URL をアプリの「ドライブ同期」画面に貼り付けて **「保存して今すぐ同期」** を実行します（保存先：`マイドライブ/ForMyTool/MarginLens/margin-lens-data.json`）。
+4. スマホ側には **「スマホ引き継ぎリンクをコピー」** で生成した URL を送って開くだけで、同じ同期設定と全銘柄データが即時反映されます。
+5. 連携後は、ヘッダーの **「ブックマークレット」** 画面から **「画面遷移なし版（ドライブ直接送信）」** のコードをコピーして登録すると、株探ページ上から画面遷移せずに連続取り込みでき、ダッシュボード上の **「株探巡回リンク」** と合わせて効率よく巡回できます。
 
 ---
 

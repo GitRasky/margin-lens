@@ -1,0 +1,658 @@
+/**
+ * MarginLens — Google ドライブ連携用 Google Apps Script (GAS)
+ *
+ * 【セットアップ手順】
+ * 1. https://script.google.com/ で「新しいプロジェクト」を作成し、このコード全体を貼り付けます。
+ * 2. 下の API_TOKEN を推測されにくい任意の合言葉に書き換えます。
+ * 3. 右上「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」を選択します。
+ * 4. 次のユーザーとして実行：「自分」／ アクセスできるユーザー：「全員」に設定してデプロイします。
+ * 5. 表示されたウェブアプリURLと合言葉を、MarginLens の「ドライブ同期」画面に登録します。
+ */
+
+// ▼ ご自身だけの合言葉（トークン）に書き換えてください
+const API_TOKEN = 'CHANGE_THIS_TO_YOUR_SECRET_TOKEN';
+
+// Google ドライブ上の保存フォルダ名とファイル名（マイドライブ/ForMyTool/MarginLens/margin-lens-data.json）
+const PARENT_FOLDER_NAME = 'ForMyTool';
+const FOLDER_NAME = 'MarginLens';
+const DATA_FILE_NAME = 'margin-lens-data.json';
+
+/**
+ * JSONレスポンスを生成するヘルパー
+ */
+function createJsonResponse(data) {
+  return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(
+    ContentService.MimeType.JSON
+  );
+}
+
+/**
+ * トークン検証
+ */
+function isValidToken(token) {
+  if (!API_TOKEN || API_TOKEN === 'CHANGE_THIS_TO_YOUR_SECRET_TOKEN') {
+    return false;
+  }
+  return String(token || '').trim() === API_TOKEN;
+}
+
+/**
+ * 親フォルダ（マイドライブ/ForMyTool）を取得または新規作成する
+ */
+function getOrCreateParentFolder() {
+  const rootFolders = DriveApp.getRootFolder().getFoldersByName(PARENT_FOLDER_NAME);
+  if (rootFolders.hasNext()) {
+    return rootFolders.next();
+  }
+  const anyFolders = DriveApp.getFoldersByName(PARENT_FOLDER_NAME);
+  if (anyFolders.hasNext()) {
+    return anyFolders.next();
+  }
+  return DriveApp.getRootFolder().createFolder(PARENT_FOLDER_NAME);
+}
+
+/**
+ * 保存フォルダ（マイドライブ/ForMyTool/MarginLens）を取得または新規作成する
+ */
+function getOrCreateFolder() {
+  const parentFolder = getOrCreateParentFolder();
+  const folders = parentFolder.getFoldersByName(FOLDER_NAME);
+  if (folders.hasNext()) {
+    return folders.next();
+  }
+  return parentFolder.createFolder(FOLDER_NAME);
+}
+
+/**
+ * 保存JSONファイルを取得または初期作成する
+ */
+function getOrCreateDataFile() {
+  const folder = getOrCreateFolder();
+  const files = folder.getFilesByName(DATA_FILE_NAME);
+  if (files.hasNext()) {
+    return files.next();
+  }
+  return folder.createFile(DATA_FILE_NAME, '{}', MimeType.PLAIN_TEXT);
+}
+
+/**
+ * Google ドライブから保存済みストレージを読み込む
+ */
+function readStorageFromDrive() {
+  const file = getOrCreateDataFile();
+  const text = file.getBlob().getDataAsString('UTF-8');
+  if (!text || !text.trim()) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed;
+  } catch (e) {
+    return {};
+  }
+}
+
+/**
+ * Google ドライブへストレージを書き込む
+ */
+function writeStorageToDrive(storage) {
+  const file = getOrCreateDataFile();
+  file.setContent(JSON.stringify(storage, null, 2));
+}
+
+/**
+ * GET リクエストハンドラ（接続テスト・データ取得）
+ */
+function doGet(e) {
+  try {
+    const params = (e && e.parameter) || {};
+    if (API_TOKEN === 'CHANGE_THIS_TO_YOUR_SECRET_TOKEN') {
+      return createJsonResponse({
+        ok: false,
+        error: 'GAS 側の API_TOKEN が初期値のままです。Code.gs の API_TOKEN を変更して再デプロイしてください。',
+      });
+    }
+    if (!isValidToken(params.token)) {
+      return createJsonResponse({
+        ok: false,
+        error: '認証エラー：合言葉が一致しません。',
+      });
+    }
+
+    const action = params.action || 'get';
+    if (action === 'ping') {
+      return createJsonResponse({
+        ok: true,
+        message: '接続成功',
+      });
+    }
+
+    const storage = readStorageFromDrive();
+    return createJsonResponse({
+      ok: true,
+      storage: storage,
+    });
+  } catch (err) {
+    return createJsonResponse({
+      ok: false,
+      error: err && err.message ? err.message : 'GET処理中にエラーが発生しました。',
+    });
+  }
+}
+
+/**
+ * POST リクエストハンドラ（双方向マージ同期・削除・ブックマークレット直接取り込み）
+ */
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+
+    if (API_TOKEN === 'CHANGE_THIS_TO_YOUR_SECRET_TOKEN') {
+      return createJsonResponse({
+        ok: false,
+        error: 'GAS 側の API_TOKEN が初期値のままです。Code.gs の API_TOKEN を変更して再デプロイしてください。',
+      });
+    }
+
+    const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
+    const body = JSON.parse(rawBody);
+
+    if (!isValidToken(body.token)) {
+      return createJsonResponse({
+        ok: false,
+        error: '認証エラー：合言葉が一致しません。',
+      });
+    }
+
+    const action = body.action;
+    const remoteStorage = readStorageFromDrive();
+
+    if (action === 'sync') {
+      const clientStorage =
+        body.storage && typeof body.storage === 'object' && !Array.isArray(body.storage)
+          ? body.storage
+          : {};
+      const merged = mergeAppStoragesServer(clientStorage, remoteStorage);
+      writeStorageToDrive(merged);
+      return createJsonResponse({
+        ok: true,
+        storage: merged,
+      });
+    }
+
+    if (action === 'delete') {
+      const code = String(body.code || '').trim().toUpperCase();
+      if (!code) {
+        return createJsonResponse({ ok: false, error: '削除対象の銘柄コードが指定されていません。' });
+      }
+      delete remoteStorage[code];
+      writeStorageToDrive(remoteStorage);
+      return createJsonResponse({
+        ok: true,
+        storage: remoteStorage,
+      });
+    }
+
+    if (action === 'import_raw') {
+      const payload = body.payload;
+      const parsed = parseImportPayloadServer(payload);
+      const mergeResult = mergeStockRecordsServer(remoteStorage[parsed.code], parsed);
+      remoteStorage[parsed.code] = mergeResult.store;
+      writeStorageToDrive(remoteStorage);
+
+      return createJsonResponse({
+        ok: true,
+        code: mergeResult.store.code,
+        name: mergeResult.store.name,
+        totalImported: mergeResult.totalImported,
+        addedCount: mergeResult.addedCount,
+        updatedCount: mergeResult.updatedCount,
+      });
+    }
+
+    return createJsonResponse({
+      ok: false,
+      error: '未知の action が指定されました: ' + String(action),
+    });
+  } catch (err) {
+    return createJsonResponse({
+      ok: false,
+      error: err && err.message ? err.message : 'POST処理中にエラーが発生しました。',
+    });
+  } finally {
+    try {
+      lock.releaseLock();
+    } catch (ignore) {
+      // ロック未取得時の解放エラーは無視
+    }
+  }
+}
+
+/* ============================================================================
+ * 以下、同期マージおよびブックマークレット直接取り込み用のサーバー側ヘルパー
+ * ============================================================================ */
+
+function mergeStockStorePairServer(localStore, remoteStore) {
+  const localUpdated = localStore.updatedAt || '';
+  const remoteUpdated = remoteStore.updatedAt || '';
+  const localNewer = localUpdated >= remoteUpdated;
+
+  const mergedRecords = {};
+  const older = localNewer ? remoteStore.records || {} : localStore.records || {};
+  const newer = localNewer ? localStore.records || {} : remoteStore.records || {};
+
+  Object.keys(older).forEach(function (date) {
+    mergedRecords[date] = older[date];
+  });
+  Object.keys(newer).forEach(function (date) {
+    mergedRecords[date] = newer[date];
+  });
+
+  const code = localStore.code || remoteStore.code;
+  const primaryName = localNewer ? localStore.name : remoteStore.name;
+  const fallbackName = localNewer ? remoteStore.name : localStore.name;
+  const resolvedName =
+    primaryName && primaryName !== code
+      ? primaryName
+      : fallbackName && fallbackName !== code
+        ? fallbackName
+        : primaryName || fallbackName || code;
+
+  const sourceUrl = localNewer
+    ? localStore.sourceUrl || remoteStore.sourceUrl
+    : remoteStore.sourceUrl || localStore.sourceUrl;
+
+  const merged = {
+    code: code,
+    name: resolvedName,
+    updatedAt: localNewer ? localUpdated : remoteUpdated,
+    records: mergedRecords,
+  };
+  if (sourceUrl) {
+    merged.sourceUrl = sourceUrl;
+  }
+  return merged;
+}
+
+function mergeAppStoragesServer(localStorageData, remoteStorageData) {
+  const merged = {};
+  const codes = {};
+  Object.keys(remoteStorageData || {}).forEach(function (c) {
+    codes[c] = true;
+  });
+  Object.keys(localStorageData || {}).forEach(function (c) {
+    codes[c] = true;
+  });
+
+  Object.keys(codes).forEach(function (code) {
+    const localStore = localStorageData[code];
+    const remoteStore = remoteStorageData[code];
+    if (localStore && remoteStore) {
+      merged[code] = mergeStockStorePairServer(localStore, remoteStore);
+    } else {
+      merged[code] = localStore || remoteStore;
+    }
+  });
+
+  return merged;
+}
+
+function mergeStockRecordsServer(existing, incoming) {
+  const deduped = {};
+  incoming.records.forEach(function (rec) {
+    deduped[rec.date] = rec;
+  });
+
+  const baseRecords = existing && existing.records ? Object.assign({}, existing.records) : {};
+  let addedCount = 0;
+  let updatedCount = 0;
+
+  Object.keys(deduped).forEach(function (date) {
+    if (Object.prototype.hasOwnProperty.call(baseRecords, date)) {
+      updatedCount += 1;
+    } else {
+      addedCount += 1;
+    }
+    baseRecords[date] = deduped[date];
+  });
+
+  const incomingName = String(incoming.name || '').trim();
+  const resolvedName =
+    existing &&
+    existing.name &&
+    existing.name !== incoming.code &&
+    (!incomingName || incomingName === incoming.code)
+      ? existing.name
+      : incomingName || (existing && existing.name) || incoming.code;
+
+  const store = {
+    code: incoming.code,
+    name: resolvedName,
+    updatedAt: new Date().toISOString(),
+    records: baseRecords,
+  };
+  const resolvedSourceUrl = incoming.sourceUrl || (existing && existing.sourceUrl);
+  if (resolvedSourceUrl) {
+    store.sourceUrl = resolvedSourceUrl;
+  }
+
+  return {
+    store: store,
+    totalImported: Object.keys(deduped).length,
+    addedCount: addedCount,
+    updatedCount: updatedCount,
+  };
+}
+
+function normalizeHeaderTextServer(header) {
+  return String(header || '')
+    .replace(/\s+/g, '')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    .trim();
+}
+
+function cleanNumberServer(raw) {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  const trimmed = String(raw)
+    .replace(/[\s\u3000]/g, '')
+    .replace(/,/g, '')
+    .replace(/株/g, '')
+    .replace(/%/g, '')
+    .replace(/円/g, '');
+  if (
+    trimmed === '' ||
+    trimmed === '-' ||
+    trimmed === '—' ||
+    trimmed === '－' ||
+    trimmed === '--' ||
+    trimmed === '―'
+  ) {
+    return null;
+  }
+  const parsed = Number(trimmed);
+  return isFinite(parsed) ? parsed : null;
+}
+
+function isDateLikeServer(value) {
+  const v = String(value || '').trim();
+  return (
+    /^\d{4}[/-]\d{1,2}[/-]\d{1,2}$/.test(v) ||
+    /^\d{2}[/-]\d{1,2}[/-]\d{1,2}$/.test(v) ||
+    /^\d{1,2}[/-]\d{1,2}$/.test(v)
+  );
+}
+
+function isSubHeaderRowServer(cells) {
+  const keywords = ['株数', '金額', '前日比', '前週比', '前日比率', '増減', '株', '額'];
+  const nonEmpty = cells.map(normalizeHeaderTextServer).filter(function (c) {
+    return c.length > 0;
+  });
+  if (nonEmpty.length < 2) {
+    return false;
+  }
+  if (
+    nonEmpty.some(function (c) {
+      return c.indexOf('日付') !== -1 || c.indexOf('売り残') !== -1 || c.indexOf('買い残') !== -1 || isDateLikeServer(c);
+    })
+  ) {
+    return false;
+  }
+  return nonEmpty.every(function (c) {
+    return keywords.some(function (kw) {
+      return c === kw || c.indexOf(kw) !== -1;
+    });
+  });
+}
+
+function expandTwoRowHeadersServer(mainHeaders, subHeaders) {
+  const normalizedMain = mainHeaders.map(normalizeHeaderTextServer).filter(function (h) {
+    return h.length > 0;
+  });
+  const normalizedSub = subHeaders.map(normalizeHeaderTextServer).filter(function (h) {
+    return h.length > 0;
+  });
+
+  function isGroupParent(h) {
+    return (
+      h === '売り残' ||
+      h === '買い残' ||
+      ((h.indexOf('売り残') !== -1 || h.indexOf('買い残') !== -1) &&
+        h.indexOf('株') === -1 &&
+        h.indexOf('額') === -1)
+    );
+  }
+
+  const groupCount = normalizedMain.filter(isGroupParent).length;
+  if (groupCount === 0 || normalizedSub.length < groupCount) {
+    return normalizedMain;
+  }
+
+  const perGroup = Math.floor(normalizedSub.length / groupCount);
+  const expanded = [];
+  let subOffset = 0;
+
+  normalizedMain.forEach(function (h) {
+    if (!isGroupParent(h)) {
+      expanded.push(h);
+      return;
+    }
+    const parent = h.indexOf('売り残') !== -1 ? '売り残' : '買い残';
+    for (let i = 0; i < perGroup; i += 1) {
+      const sub = normalizedSub[subOffset] || '';
+      subOffset += 1;
+      if (sub.indexOf('株') !== -1) {
+        expanded.push(parent + '(株)');
+      } else if (sub.indexOf('金額') !== -1 || sub.indexOf('額') !== -1) {
+        expanded.push(parent + '(額)');
+      } else {
+        expanded.push(parent + '(' + sub + ')');
+      }
+    }
+  });
+
+  return expanded;
+}
+
+function extractStockInfoServer(pageTitle, sourceUrl) {
+  const title = String(pageTitle || '').trim();
+  const url = String(sourceUrl || '').trim();
+  let code = '';
+  let name = '';
+
+  const bracketMatch = title.match(/^(.*?)【([0-9A-Za-z]{4})】/);
+  if (bracketMatch) {
+    name = bracketMatch[1].trim();
+    code = bracketMatch[2].toUpperCase();
+  } else {
+    const parenMatch = title.match(/^(.*?)[(（]([0-9A-Za-z]{4})[)）]/);
+    if (parenMatch) {
+      name = parenMatch[1].trim();
+      code = parenMatch[2].toUpperCase();
+    }
+  }
+
+  if (!code) {
+    const urlMatch =
+      url.match(/\/stocks\/([0-9A-Za-z]{4})(?:[/?#]|$)/i) ||
+      url.match(/[?&]code=([0-9A-Za-z]{4})(?:[&#]|$)/i);
+    if (urlMatch) {
+      code = urlMatch[1].toUpperCase();
+    }
+  }
+
+  if (!code) {
+    throw new Error('銘柄コード（4桁英数字）を抽出できませんでした。');
+  }
+
+  const cleanedName = name.replace(/[-|｜:：]+$/, '').trim() || code;
+  return { code: code, name: cleanedName };
+}
+
+function completeYearsServer(rawDates) {
+  const now = new Date();
+  const baseYear = now.getFullYear();
+  const currentMonth = now.getMonth() + 1;
+  let rollingYear = baseYear;
+  let prevMonth = null;
+
+  return rawDates.map(function (raw) {
+    const cleaned = String(raw || '').trim().replace(/\s+/g, '');
+    const fullMatch = cleaned.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+    if (fullMatch) {
+      const y = Number(fullMatch[1]);
+      const m = Number(fullMatch[2]);
+      const d = Number(fullMatch[3]);
+      const mm = String(m).padStart(2, '0');
+      const dd = String(d).padStart(2, '0');
+      rollingYear = y;
+      prevMonth = m;
+      return { date: y + '-' + mm + '-' + dd, displayDate: mm + '/' + dd };
+    }
+
+    const shortYearMatch = cleaned.match(/^(\d{2})[/-](\d{1,2})[/-](\d{1,2})$/);
+    if (shortYearMatch) {
+      const yy = Number(shortYearMatch[1]);
+      const y = yy >= 70 ? 1900 + yy : 2000 + yy;
+      const m = Number(shortYearMatch[2]);
+      const d = Number(shortYearMatch[3]);
+      const mm = String(m).padStart(2, '0');
+      const dd = String(d).padStart(2, '0');
+      rollingYear = y;
+      prevMonth = m;
+      return { date: y + '-' + mm + '-' + dd, displayDate: mm + '/' + dd };
+    }
+
+    const mdMatch = cleaned.match(/^(\d{1,2})[/-](\d{1,2})$/);
+    if (!mdMatch) {
+      throw new Error('不正な日付形式が含まれています: ' + raw);
+    }
+
+    const month = Number(mdMatch[1]);
+    const day = Number(mdMatch[2]);
+    if (prevMonth === null) {
+      if (month > currentMonth) {
+        rollingYear = baseYear - 1;
+      }
+    } else if (prevMonth < month) {
+      rollingYear -= 1;
+    }
+    prevMonth = month;
+
+    const mm = String(month).padStart(2, '0');
+    const dd = String(day).padStart(2, '0');
+    return { date: rollingYear + '-' + mm + '-' + dd, displayDate: mm + '/' + dd };
+  });
+}
+
+function parseImportPayloadServer(payload) {
+  if (!payload || !Array.isArray(payload.headers) || !Array.isArray(payload.rows)) {
+    throw new Error('取り込みデータの形式が不正です。');
+  }
+
+  const sourceUrl = String(payload.sourceUrl || '');
+  if (sourceUrl.toLowerCase().indexOf('weekly') !== -1) {
+    throw new Error('週次データには対応していません。「日次」タブで実行してください。');
+  }
+
+  const info = extractStockInfoServer(payload.pageTitle, sourceUrl);
+  let effectiveHeaders = payload.headers.map(normalizeHeaderTextServer);
+  let effectiveRows = payload.rows;
+
+  const hasGroupParent = effectiveHeaders.some(function (h) {
+    return h === '売り残' || h === '買い残';
+  });
+  if (hasGroupParent && effectiveRows.length > 0 && isSubHeaderRowServer(effectiveRows[0])) {
+    effectiveHeaders = expandTwoRowHeadersServer(effectiveHeaders, effectiveRows[0]);
+    effectiveRows = effectiveRows.slice(1);
+  }
+
+  if (
+    effectiveHeaders.some(function (h) {
+      return h.indexOf('前週比') !== -1;
+    })
+  ) {
+    throw new Error('週次データ（前週比）が検出されたため取り込めません。');
+  }
+
+  const requiredCols = [
+    { key: 'date', label: '日付', pattern: '日付' },
+    { key: 'close', label: '終値', pattern: '終値' },
+    { key: 'ratio', label: '信用倍率', pattern: '信用倍率' },
+    { key: 'sellShares', label: '売り残(株)', pattern: '売り残(株)' },
+    { key: 'sellAmt', label: '売り残(額)', pattern: '売り残(額)' },
+    { key: 'buyShares', label: '買い残(株)', pattern: '買い残(株)' },
+    { key: 'buyAmt', label: '買い残(額)', pattern: '買い残(額)' },
+  ];
+
+  const idx = {};
+  const missing = [];
+  requiredCols.forEach(function (col) {
+    const found = effectiveHeaders.findIndex(function (h) {
+      return h.indexOf(col.pattern) !== -1;
+    });
+    if (found === -1) {
+      missing.push(col.label);
+    } else {
+      idx[col.key] = found;
+    }
+  });
+
+  if (missing.length > 0) {
+    throw new Error('必須列が不足しています（' + missing.join('、') + '）。');
+  }
+
+  const rawRows = [];
+  effectiveRows.forEach(function (row) {
+    if (!row || row.length === 0) return;
+    const dateCell = String(row[idx.date] || '').trim();
+    if (!dateCell || dateCell.indexOf('日付') !== -1 || !isDateLikeServer(dateCell)) {
+      return;
+    }
+    rawRows.push({
+      rawDate: dateCell,
+      close: cleanNumberServer(row[idx.close]) || 0,
+      ratio: cleanNumberServer(row[idx.ratio]) || 0,
+      sellShares: cleanNumberServer(row[idx.sellShares]) || 0,
+      sellAmt: cleanNumberServer(row[idx.sellAmt]) || 0,
+      buyShares: cleanNumberServer(row[idx.buyShares]) || 0,
+      buyAmt: cleanNumberServer(row[idx.buyAmt]) || 0,
+    });
+  });
+
+  if (rawRows.length === 0) {
+    throw new Error('取り込み可能なデータ行が見つかりませんでした。');
+  }
+
+  const completedDates = completeYearsServer(
+    rawRows.map(function (r) {
+      return r.rawDate;
+    })
+  );
+
+  const records = rawRows.map(function (r, i) {
+    return {
+      date: completedDates[i].date,
+      displayDate: completedDates[i].displayDate,
+      close: r.close,
+      ratio: r.ratio,
+      sellShares: r.sellShares,
+      sellAmt: r.sellAmt,
+      buyShares: r.buyShares,
+      buyAmt: r.buyAmt,
+    };
+  });
+
+  return {
+    code: info.code,
+    name: info.name,
+    sourceUrl: sourceUrl,
+    records: records,
+  };
+}

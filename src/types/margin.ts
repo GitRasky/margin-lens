@@ -70,6 +70,8 @@ export interface StockStore {
   name: string;
   /** 最終更新日時（ISO 8601） */
   updatedAt: string;
+  /** 取得元の株探URL（巡回リンク用） */
+  sourceUrl?: string;
   /** key = date ("YYYY-MM-DD") */
   records: Record<string, DailyMarginRecord>;
 }
@@ -90,6 +92,7 @@ export type PeriodOption = '10d' | '30d' | '60d' | 'all';
 export interface ParsedImportResult {
   code: string;
   name: string;
+  sourceUrl?: string;
   records: DailyMarginRecord[];
 }
 
@@ -173,3 +176,17 @@ export interface ToastMessage {
   type: 'success' | 'error' | 'info';
   message: string;
 }
+
+/**
+ * Google ドライブ（GAS）同期設定
+ */
+export interface CloudSyncConfig {
+  gasUrl: string;
+  token: string;
+  autoSync: boolean;
+}
+
+/**
+ * 同期ステータス
+ */
+export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
