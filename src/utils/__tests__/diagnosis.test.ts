@@ -22,6 +22,8 @@ function makeCalculated(overrides: Partial<CalculatedMarginRecord>): CalculatedM
     deltaSellAmt: 0,
     estBuyPrice: null,
     estSellPrice: null,
+    buyFlow: null,
+    sellFlow: null,
     ...overrides,
   };
 }

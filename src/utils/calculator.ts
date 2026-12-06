@@ -3,6 +3,7 @@ import type {
   DailyMarginRecord,
   KpiSummary,
   PeriodOption,
+  PositionFlowInfo,
 } from '../types/margin';
 
 /**
@@ -37,6 +38,122 @@ export function calculateEstimatedPrice(
 }
 
 /**
+ * 推定増減単価と前日比株数の組み合わせから、建玉の入れ替わりタイプを分類する。
+ * 当日終値との乖離が thresholdPct（デフォルト ±2%）以内は「終値付近」と判定する。
+ */
+export function classifyPositionFlow(
+  side: 'buy' | 'sell',
+  deltaShares: number | null,
+  estPrice: number | null,
+  close: number,
+  thresholdPct = 2.0
+): PositionFlowInfo | null {
+  if (
+    deltaShares === null ||
+    deltaShares === 0 ||
+    estPrice === null ||
+    !Number.isFinite(estPrice) ||
+    close <= 0
+  ) {
+    return null;
+  }
+
+  const diffPct = ((estPrice - close) / close) * 100;
+  const isIncrease = deltaShares > 0;
+
+  if (side === 'buy') {
+    if (isIncrease) {
+      if (diffPct > thresholdPct) {
+        return {
+          label: '安玉決済・高値増',
+          description:
+            '終値より安い建玉の決済＋高い新規買い（建値切り上がり／またはザラ場高値での新規買い）',
+          tone: 'warning',
+        };
+      }
+      if (diffPct < -thresholdPct) {
+        return {
+          label: '高玉整理・安値増',
+          description:
+            '終値より高い建玉の損切り＋安い新規買い（建値切り下がり／またはザラ場安値での新規買い）',
+          tone: 'positive',
+        };
+      }
+      return {
+        label: '終値付近で新規増',
+        description: '当日終値付近の水準で新規買い残が増加',
+        tone: 'neutral',
+      };
+    }
+
+    if (diffPct > thresholdPct) {
+      return {
+        label: '高値玉の整理',
+        description: '終値より高い建玉（含み損玉など）の損切り・整理が進行',
+        tone: 'positive',
+      };
+    }
+    if (diffPct < -thresholdPct) {
+      return {
+        label: '安値玉の利確',
+        description: '終値より低い建玉（含み益玉など）の利確決済が進行',
+        tone: 'negative',
+      };
+    }
+    return {
+      label: '終値付近の決済減',
+      description: '当日終値付近の建玉の決済により買い残が減少',
+      tone: 'neutral',
+    };
+  }
+
+  // 売り残（ショート：高値玉＝含み益、安値玉＝含み損）
+  if (isIncrease) {
+    if (diffPct > thresholdPct) {
+      return {
+        label: '安玉踏上・高値売増',
+        description:
+          '終値より安い売玉の踏み上げ＋高い新規売り（建値切り上がり／またはザラ場高値での新規売り）',
+        tone: 'warning',
+      };
+    }
+    if (diffPct < -thresholdPct) {
+      return {
+        label: '高玉利確・安値売増',
+        description:
+          '終値より高い売玉の利確＋安い新規売り（建値切り下がり／またはザラ場安値での新規売り）',
+        tone: 'positive',
+      };
+    }
+    return {
+      label: '終値付近で新規売増',
+      description: '当日終値付近の水準で新規売り残が増加',
+      tone: 'neutral',
+    };
+  }
+
+  if (diffPct > thresholdPct) {
+    return {
+      label: '高値売玉の利確',
+      description: '終値より高い売玉（含み益玉など）の利確買戻しが進行',
+      tone: 'neutral',
+    };
+  }
+  if (diffPct < -thresholdPct) {
+    return {
+      label: '安値売玉の踏上',
+      description: '終値より低い売玉（含み損玉など）の踏み上げ・損切り買戻しが進行',
+      tone: 'warning',
+    };
+  }
+  return {
+    label: '終値付近の買戻減',
+    description: '当日終値付近の売玉の買戻しにより売り残が減少',
+    tone: 'neutral',
+  };
+}
+
+/**
  * 日次レコード群を日付昇順でソートし、平均建値・含み損益率・前営業日比・推定増減単価を算出する
  */
 export function calculateMarginRecords(
@@ -66,6 +183,8 @@ export function calculateMarginRecords(
         deltaSellAmt: null,
         estBuyPrice: null,
         estSellPrice: null,
+        buyFlow: null,
+        sellFlow: null,
       };
     }
 
@@ -88,6 +207,9 @@ export function calculateMarginRecords(
       curr.close
     );
 
+    const buyFlow = classifyPositionFlow('buy', deltaBuyShares, estBuyPrice, curr.close);
+    const sellFlow = classifyPositionFlow('sell', deltaSellShares, estSellPrice, curr.close);
+
     return {
       ...curr,
       buyAvg,
@@ -100,6 +222,8 @@ export function calculateMarginRecords(
       deltaSellAmt,
       estBuyPrice,
       estSellPrice,
+      buyFlow,
+      sellFlow,
     };
   });
 }

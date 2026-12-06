@@ -35,6 +35,23 @@ export interface DailyMarginRecord {
 }
 
 /**
+ * 建玉変動タイプのバッジ色トーン
+ */
+export type PositionFlowTone = 'positive' | 'negative' | 'warning' | 'neutral';
+
+/**
+ * 推定増減単価と前日比から判定した建玉変動タイプ
+ */
+export interface PositionFlowInfo {
+  /** 一覧表・CSVに表示する短いラベル */
+  label: string;
+  /** ホバー時に表示する詳細解説 */
+  description: string;
+  /** バッジ配色トーン */
+  tone: PositionFlowTone;
+}
+
+/**
  * 各種指標を算出した日次信用残レコード
  */
 export interface CalculatedMarginRecord extends DailyMarginRecord {
@@ -58,6 +75,10 @@ export interface CalculatedMarginRecord extends DailyMarginRecord {
   estBuyPrice: number | null;
   /** 推定増減単価・売（円） */
   estSellPrice: number | null;
+  /** 建玉変動タイプ・買 */
+  buyFlow: PositionFlowInfo | null;
+  /** 建玉変動タイプ・売 */
+  sellFlow: PositionFlowInfo | null;
 }
 
 /**

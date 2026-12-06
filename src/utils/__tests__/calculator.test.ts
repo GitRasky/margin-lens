@@ -4,6 +4,7 @@ import {
   calculateEstimatedPrice,
   calculateKpiSummary,
   calculateMarginRecords,
+  classifyPositionFlow,
   filterByPeriod,
 } from '../calculator';
 
@@ -140,5 +141,35 @@ describe('filterByPeriod & calculateKpiSummary', () => {
     expect(kpi?.maxClose).toBe(1140);
     expect(kpi?.closeDiff).toBe(90);
     expect(kpi?.ratioDiff).toBeCloseTo(0.9, 6);
+  });
+});
+
+describe('classifyPositionFlow（建玉変動タイプ判定）', () => {
+  it('買い残の6パターン（増減 × 高値/安値/終値付近）を正しく分類する', () => {
+    // 終値 1000円、しきい値 ±2%（980円〜1020円が終値付近）
+    expect(classifyPositionFlow('buy', 1000, 1050, 1000)?.label).toBe('安玉決済・高値増');
+    expect(classifyPositionFlow('buy', 1000, 950, 1000)?.label).toBe('高玉整理・安値増');
+    expect(classifyPositionFlow('buy', 1000, 1010, 1000)?.label).toBe('終値付近で新規増');
+
+    expect(classifyPositionFlow('buy', -1000, 1050, 1000)?.label).toBe('高値玉の整理');
+    expect(classifyPositionFlow('buy', -1000, 950, 1000)?.label).toBe('安値玉の利確');
+    expect(classifyPositionFlow('buy', -1000, 990, 1000)?.label).toBe('終値付近の決済減');
+  });
+
+  it('売り残の6パターン（増減 × 高値/安値/終値付近）を正しく分類する', () => {
+    expect(classifyPositionFlow('sell', 1000, 1050, 1000)?.label).toBe('安玉踏上・高値売増');
+    expect(classifyPositionFlow('sell', 1000, 950, 1000)?.label).toBe('高玉利確・安値売増');
+    expect(classifyPositionFlow('sell', 1000, 1000, 1000)?.label).toBe('終値付近で新規売増');
+
+    expect(classifyPositionFlow('sell', -1000, 1050, 1000)?.label).toBe('高値売玉の利確');
+    expect(classifyPositionFlow('sell', -1000, 950, 1000)?.label).toBe('安値売玉の踏上');
+    expect(classifyPositionFlow('sell', -1000, 1015, 1000)?.label).toBe('終値付近の買戻減');
+  });
+
+  it('推定単価が null または増減株数が 0 / null の場合は null を返す', () => {
+    expect(classifyPositionFlow('buy', null, 1050, 1000)).toBeNull();
+    expect(classifyPositionFlow('buy', 0, 1050, 1000)).toBeNull();
+    expect(classifyPositionFlow('buy', 1000, null, 1000)).toBeNull();
+    expect(classifyPositionFlow('sell', -1000, 950, 0)).toBeNull();
   });
 });

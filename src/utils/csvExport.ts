@@ -32,6 +32,8 @@ export function buildCsvContent(records: CalculatedMarginRecord[]): string {
     '売残前日比(円)',
     '推定増減単価_買(円)',
     '推定増減単価_売(円)',
+    '建玉変動タイプ_買',
+    '建玉変動タイプ_売',
   ];
 
   const sorted = [...records].sort((a, b) => a.date.localeCompare(b.date));
@@ -56,6 +58,8 @@ export function buildCsvContent(records: CalculatedMarginRecord[]): string {
       formatCsvValue(r.deltaSellAmt),
       formatCsvValue(r.estBuyPrice, 1),
       formatCsvValue(r.estSellPrice, 1),
+      r.buyFlow?.label ?? '',
+      r.sellFlow?.label ?? '',
     ];
     lines.push(row.join(','));
   }
