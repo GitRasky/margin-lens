@@ -14,13 +14,19 @@ import {
   YAxis,
 } from 'recharts';
 import type { CalculatedMarginRecord } from '../types/margin';
-import { formatManShares, formatPercent, formatRatio, formatShares } from '../utils/format';
+import {
+  formatManShares,
+  formatPercent,
+  formatRatio,
+  formatShares,
+  formatYen,
+} from '../utils/format';
 
 interface SecondaryChartsProps {
   records: CalculatedMarginRecord[];
 }
 
-type SecondaryTab = 'pnl' | 'shares' | 'delta';
+type SecondaryTab = 'pnl' | 'shares' | 'delta' | 'estPrice';
 
 interface ChartPoint extends CalculatedMarginRecord {
   buySharesMan: number;
@@ -84,6 +90,46 @@ function DeltaTooltip({
   );
 }
 
+function EstPriceTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: Array<{ payload: ChartPoint }>;
+}) {
+  if (!active || !payload?.length) return null;
+  const d = payload[0].payload;
+  return (
+    <div className="min-w-[230px] rounded-xl border border-slate-700 bg-slate-950/95 p-3 text-xs shadow-2xl tabular-nums">
+      <p className="mb-1.5 border-b border-slate-800 pb-1 font-semibold text-slate-100">
+        {d.date}
+      </p>
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-amber-400">終値</span>
+          <span className="font-semibold text-amber-300">{formatYen(d.close, 1)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-rose-400">推定増減単価（買）</span>
+          <span className="font-semibold text-slate-100">{formatYen(d.estBuyPrice, 0)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4 text-[11px] text-slate-400">
+          <span>買残 前日比</span>
+          <span>{formatShares(d.deltaBuyShares, true)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4 pt-1">
+          <span className="text-sky-400">推定増減単価（売）</span>
+          <span className="font-semibold text-slate-100">{formatYen(d.estSellPrice, 0)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4 text-[11px] text-slate-400">
+          <span>売残 前日比</span>
+          <span>{formatShares(d.deltaSellShares, true)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function SecondaryCharts({ records }: SecondaryChartsProps) {
   const [activeTab, setActiveTab] = useState<SecondaryTab>('pnl');
 
@@ -101,6 +147,7 @@ export function SecondaryCharts({ records }: SecondaryChartsProps) {
     { id: 'pnl', label: '含み損益率の推移（%）' },
     { id: 'shares', label: '信用残株数・信用倍率の推移' },
     { id: 'delta', label: '日次増減株数の推移（前日比）' },
+    { id: 'estPrice', label: '推定増減単価の推移（円）' },
   ];
 
   return (
@@ -216,6 +263,7 @@ export function SecondaryCharts({ records }: SecondaryChartsProps) {
                 orientation="right"
                 stroke="#a855f7"
                 tick={{ fill: '#c084fc', fontSize: 11 }}
+                domain={[0, (dataMax: number) => Math.max(2, Math.ceil(dataMax * 1.1))]}
                 tickFormatter={(v: number) => `${v.toFixed(1)}倍`}
                 width={52}
               />
@@ -226,6 +274,19 @@ export function SecondaryCharts({ records }: SecondaryChartsProps) {
               <Legend
                 wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }}
                 formatter={(value: string) => <span className="text-slate-300">{value}</span>}
+              />
+              <ReferenceLine
+                yAxisId="right"
+                y={1}
+                stroke="#c084fc"
+                strokeWidth={1.5}
+                strokeDasharray="4 4"
+                label={{
+                  value: '1.0倍',
+                  position: 'insideTopRight',
+                  fill: '#d8b4fe',
+                  fontSize: 11,
+                }}
               />
               <Bar
                 yAxisId="left"
@@ -296,6 +357,64 @@ export function SecondaryCharts({ records }: SecondaryChartsProps) {
                 radius={[2, 2, 0, 0]}
               />
             </BarChart>
+          </ResponsiveContainer>
+        )}
+
+        {activeTab === 'estPrice' && (
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart data={chartData} margin={{ top: 10, right: 16, left: 4, bottom: 4 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+              <XAxis
+                dataKey="displayDate"
+                stroke="#64748b"
+                tick={{ fill: '#94a3b8', fontSize: 11 }}
+                minTickGap={20}
+              />
+              <YAxis
+                stroke="#64748b"
+                tick={{ fill: '#94a3b8', fontSize: 11 }}
+                domain={['auto', 'auto']}
+                tickFormatter={(val: number) => `${val.toLocaleString('ja-JP')}`}
+                width={64}
+              />
+              <Tooltip
+                content={<EstPriceTooltip />}
+                cursor={{ stroke: '#94a3b8', strokeWidth: 1, strokeDasharray: '4 4' }}
+              />
+              <Legend
+                wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }}
+                formatter={(value: string) => <span className="text-slate-300">{value}</span>}
+              />
+              <Line
+                type="linear"
+                dataKey="close"
+                name="終値"
+                stroke="#fbbf24"
+                strokeWidth={1.8}
+                strokeDasharray="5 4"
+                dot={false}
+              />
+              <Line
+                type="linear"
+                dataKey="estBuyPrice"
+                name="推定増減単価（買）"
+                stroke="#f43f5e"
+                strokeWidth={2}
+                dot={{ r: 3.5, fill: '#f43f5e', strokeWidth: 0 }}
+                connectNulls={false}
+                activeDot={{ r: 5, fill: '#f43f5e', stroke: '#0f172a', strokeWidth: 2 }}
+              />
+              <Line
+                type="linear"
+                dataKey="estSellPrice"
+                name="推定増減単価（売）"
+                stroke="#38bdf8"
+                strokeWidth={2}
+                dot={{ r: 3.5, fill: '#38bdf8', strokeWidth: 0 }}
+                connectNulls={false}
+                activeDot={{ r: 5, fill: '#38bdf8', stroke: '#0f172a', strokeWidth: 2 }}
+              />
+            </ComposedChart>
           </ResponsiveContainer>
         )}
       </div>

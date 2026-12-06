@@ -49,18 +49,18 @@ export function MarginTable({ records }: MarginTableProps) {
 
       <div className="max-h-[440px] overflow-auto rounded-xl border border-slate-800">
         <table className="w-full min-w-[980px] border-collapse text-right text-xs tabular-nums">
-          <thead className="sticky top-0 z-10 bg-slate-950 text-[11px] font-semibold text-slate-300 shadow-sm">
+          <thead className="sticky top-0 z-20 bg-slate-950 text-[11px] font-semibold text-slate-300 shadow-sm">
             <tr className="border-b border-slate-800">
-              <th className="px-3 py-3 text-left">日付</th>
+              <th className="sticky left-0 z-30 bg-slate-950 px-3 py-3 text-left">日付</th>
               <th className="px-3 py-3">終値</th>
+              <th className="px-3 py-3 whitespace-nowrap">推定増減単価（買 / 売）</th>
               <th className="px-3 py-3 text-rose-400">買残平均建値</th>
               <th className="px-3 py-3">買方乖離%</th>
               <th className="px-3 py-3 text-sky-400">売残平均建値</th>
               <th className="px-3 py-3">売方乖離%</th>
+              <th className="px-3 py-3 text-purple-400">信用倍率</th>
               <th className="px-3 py-3">買残株数（前日比）</th>
               <th className="px-3 py-3">売残株数（前日比）</th>
-              <th className="px-3 py-3 text-purple-400">信用倍率</th>
-              <th className="px-3 py-3">推定増減単価（買 / 売）</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/70 bg-slate-900">
@@ -79,10 +79,17 @@ export function MarginTable({ records }: MarginTableProps) {
                     : 'text-rose-400';
 
               return (
-                <tr key={r.date} className="transition hover:bg-slate-800/50">
-                  <td className="px-3 py-2.5 text-left font-medium text-slate-200">{r.date}</td>
+                <tr key={r.date} className="group transition hover:bg-slate-800/50">
+                  <td className="sticky left-0 z-10 bg-slate-900 px-3 py-2.5 text-left font-medium text-slate-200 group-hover:bg-slate-800">
+                    {r.date}
+                  </td>
                   <td className="px-3 py-2.5 font-semibold text-amber-300">
                     {formatYen(r.close, 1)}
+                  </td>
+                  <td className="px-3 py-2.5 whitespace-nowrap text-slate-300">
+                    <span className="text-rose-300">{formatYen(r.estBuyPrice, 0)}</span>
+                    <span className="mx-1 text-slate-600">/</span>
+                    <span className="text-sky-300">{formatYen(r.estSellPrice, 0)}</span>
                   </td>
                   <td className="px-3 py-2.5 text-slate-100">{formatYen(r.buyAvg, 1)}</td>
                   <td className={`px-3 py-2.5 font-semibold ${buyPnlColor}`}>
@@ -91,6 +98,9 @@ export function MarginTable({ records }: MarginTableProps) {
                   <td className="px-3 py-2.5 text-slate-100">{formatYen(r.sellAvg, 1)}</td>
                   <td className={`px-3 py-2.5 font-semibold ${sellPnlColor}`}>
                     {formatPercent(r.sellPnL)}
+                  </td>
+                  <td className="px-3 py-2.5 font-semibold text-purple-300">
+                    {formatRatio(r.ratio)}
                   </td>
                   <td className="px-3 py-2.5 text-slate-200">
                     <div>{formatShares(r.buyShares)}</div>
@@ -119,14 +129,6 @@ export function MarginTable({ records }: MarginTableProps) {
                     >
                       ({formatShares(r.deltaSellShares, true)})
                     </div>
-                  </td>
-                  <td className="px-3 py-2.5 font-semibold text-purple-300">
-                    {formatRatio(r.ratio)}
-                  </td>
-                  <td className="px-3 py-2.5 text-slate-300">
-                    <span className="text-rose-300">{formatYen(r.estBuyPrice, 0)}</span>
-                    <span className="mx-1 text-slate-600">/</span>
-                    <span className="text-sky-300">{formatYen(r.estSellPrice, 0)}</span>
                   </td>
                 </tr>
               );

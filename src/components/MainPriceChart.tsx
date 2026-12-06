@@ -78,6 +78,15 @@ function MainPriceTooltip({ active, payload }: CustomTooltipProps) {
           <span className="text-amber-400">終値</span>
           <span className="font-bold text-amber-300">{formatYen(d.close, 1)}</span>
         </div>
+
+        <div className="flex items-center justify-between gap-4 pt-0.5">
+          <span className="text-slate-400">推定増減単価 (買/売)</span>
+          <span className="font-semibold text-slate-200">
+            <span className="text-rose-300">{formatYen(d.estBuyPrice, 0)}</span>
+            <span className="mx-1 text-slate-600">/</span>
+            <span className="text-sky-300">{formatYen(d.estSellPrice, 0)}</span>
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -85,6 +94,7 @@ function MainPriceTooltip({ active, payload }: CustomTooltipProps) {
 
 export function MainPriceChart({ records }: MainPriceChartProps) {
   const [showClose, setShowClose] = useState(true);
+  const [showEstPrice, setShowEstPrice] = useState(false);
 
   return (
     <section
@@ -101,15 +111,27 @@ export function MainPriceChart({ records }: MainPriceChartProps) {
           </p>
         </div>
 
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-600">
-          <input
-            type="checkbox"
-            checked={showClose}
-            onChange={(e) => setShowClose(e.target.checked)}
-            className="h-4 w-4 rounded border-slate-600 bg-slate-800 accent-amber-400"
-          />
-          終値を表示
-        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-600">
+            <input
+              type="checkbox"
+              checked={showClose}
+              onChange={(e) => setShowClose(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-600 bg-slate-800 accent-amber-400"
+            />
+            終値を表示
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-600">
+            <input
+              type="checkbox"
+              checked={showEstPrice}
+              onChange={(e) => setShowEstPrice(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-600 bg-slate-800 accent-rose-400"
+            />
+            推定増減単価を表示
+          </label>
+        </div>
       </div>
 
       <div className="h-[340px] w-full sm:h-[380px]">
@@ -179,6 +201,34 @@ export function MainPriceChart({ records }: MainPriceChartProps) {
               connectNulls
               activeDot={{ r: 5, fill: '#38bdf8', stroke: '#0f172a', strokeWidth: 2 }}
             />
+
+            {showEstPrice && (
+              <Line
+                type="linear"
+                dataKey="estBuyPrice"
+                name="推定増減単価（買）"
+                stroke="#fda4af"
+                strokeWidth={1.5}
+                strokeDasharray="2 3"
+                dot={{ r: 3, fill: '#fb7185', strokeWidth: 0 }}
+                connectNulls={false}
+                activeDot={{ r: 5, fill: '#fb7185', stroke: '#0f172a', strokeWidth: 2 }}
+              />
+            )}
+
+            {showEstPrice && (
+              <Line
+                type="linear"
+                dataKey="estSellPrice"
+                name="推定増減単価（売）"
+                stroke="#7dd3fc"
+                strokeWidth={1.5}
+                strokeDasharray="2 3"
+                dot={{ r: 3, fill: '#38bdf8', strokeWidth: 0 }}
+                connectNulls={false}
+                activeDot={{ r: 5, fill: '#38bdf8', stroke: '#0f172a', strokeWidth: 2 }}
+              />
+            )}
           </ComposedChart>
         </ResponsiveContainer>
       </div>
