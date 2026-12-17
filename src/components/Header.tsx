@@ -5,6 +5,7 @@ import {
   Download,
   LineChart,
   RefreshCw,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -19,6 +20,7 @@ interface HeaderProps {
   onSelectStock: (code: string) => void;
   onDeleteStock: (code: string) => void;
   onOpenPasteModal: () => void;
+  onOpenAiAnalysis: () => void;
   onOpenBookmarklet: () => void;
   onOpenSyncModal: () => void;
   onManualSync: () => void;
@@ -34,6 +36,7 @@ export function Header({
   onSelectStock,
   onDeleteStock,
   onOpenPasteModal,
+  onOpenAiAnalysis,
   onOpenBookmarklet,
   onOpenSyncModal,
   onManualSync,
@@ -136,6 +139,16 @@ export function Header({
             >
               <ClipboardPaste className="h-4 w-4" />
               テキスト貼り付けで追加
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenAiAnalysis}
+              disabled={!activeStock}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-500/50 bg-indigo-500/15 px-3 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
+            >
+              <Sparkles className="h-4 w-4 text-amber-400" />
+              AI分析
             </button>
 
             <button

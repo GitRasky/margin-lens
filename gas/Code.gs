@@ -17,6 +17,10 @@ const PARENT_FOLDER_NAME = 'ForMyTool';
 const FOLDER_NAME = 'MarginLens';
 const DATA_FILE_NAME = 'margin-lens-data.json';
 
+// AI 銘柄分析用 Gemini API 設定（APIキーは「プロジェクトの設定 → スクリプト プロパティ」の GEMINI_API_KEY に設定推奨）
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_API_KEY_FALLBACK = '';
+
 /**
  * JSONレスポンスを生成するヘルパー
  */
@@ -144,13 +148,11 @@ function doGet(e) {
 }
 
 /**
- * POST リクエストハンドラ（双方向マージ同期・削除・ブックマークレット直接取り込み）
+ * POST リクエストハンドラ（双方向マージ同期・削除・ブックマークレット直接取り込み・AI分析）
  */
 function doPost(e) {
-  const lock = LockService.getScriptLock();
+  let lock = null;
   try {
-    lock.waitLock(15000);
-
     if (API_TOKEN === 'CHANGE_THIS_TO_YOUR_SECRET_TOKEN') {
       return createJsonResponse({
         ok: false,
@@ -169,6 +171,15 @@ function doPost(e) {
     }
 
     const action = body.action;
+
+    // AI 分析はドライブ書き込みを行わないためロックを取得せず即実行する
+    if (action === 'ai_analyze') {
+      return createJsonResponse(handleAiAnalyzeServer(body));
+    }
+
+    lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+
     const remoteStorage = readStorageFromDrive();
 
     if (action === 'sync') {
@@ -238,10 +249,12 @@ function doPost(e) {
       error: err && err.message ? err.message : 'POST処理中にエラーが発生しました。',
     });
   } finally {
-    try {
-      lock.releaseLock();
-    } catch (ignore) {
-      // ロック未取得時の解放エラーは無視
+    if (lock) {
+      try {
+        lock.releaseLock();
+      } catch (ignore) {
+        // ロック未取得時の解放エラーは無視
+      }
     }
   }
 }
@@ -668,5 +681,142 @@ function parseImportPayloadServer(payload) {
     name: info.name,
     sourceUrl: sourceUrl,
     records: records,
+  };
+}
+
+/* ============================================================================
+ * Gemini API 連携（Google 検索グラウンディング付き AI 銘柄分析）
+ * ============================================================================ */
+
+function getGeminiConfig() {
+  const props = PropertiesService.getScriptProperties();
+  const apiKey = (props.getProperty('GEMINI_API_KEY') || GEMINI_API_KEY_FALLBACK || '').trim();
+  const model = (props.getProperty('GEMINI_MODEL') || DEFAULT_GEMINI_MODEL).trim();
+  return { apiKey: apiKey, model: model };
+}
+
+function handleAiAnalyzeServer(body) {
+  const cfg = getGeminiConfig();
+  if (!cfg.apiKey) {
+    return {
+      ok: false,
+      error:
+        'Gemini API キーが未設定です。Google Apps Script の「プロジェクトの設定 → スクリプト プロパティ」に GEMINI_API_KEY を追加してください。',
+    };
+  }
+
+  const prompt = String(body.prompt || '').trim();
+  if (!prompt) {
+    return { ok: false, error: '分析プロンプトが空です。' };
+  }
+
+  const useWebSearch = body.useWebSearch !== false;
+  const endpoint =
+    'https://generativelanguage.googleapis.com/v1beta/models/' +
+    encodeURIComponent(cfg.model) +
+    ':generateContent?key=' +
+    encodeURIComponent(cfg.apiKey);
+
+  const payload = {
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: prompt }],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.3,
+      maxOutputTokens: 2500,
+    },
+  };
+
+  if (useWebSearch) {
+    payload.tools = [{ google_search: {} }];
+  }
+
+  const response = UrlFetchApp.fetch(endpoint, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true,
+  });
+
+  const statusCode = response.getResponseCode();
+  const responseText = response.getContentText('UTF-8');
+  let parsed = null;
+  try {
+    parsed = JSON.parse(responseText);
+  } catch (ignore) {
+    parsed = null;
+  }
+
+  if (statusCode < 200 || statusCode >= 300) {
+    const apiErrMsg =
+      parsed && parsed.error && parsed.error.message
+        ? parsed.error.message
+        : responseText || 'HTTP ' + statusCode;
+    return {
+      ok: false,
+      error: 'Gemini API エラー (' + statusCode + '): ' + apiErrMsg,
+    };
+  }
+
+  const candidate = parsed && parsed.candidates && parsed.candidates[0];
+  if (!candidate || !candidate.content || !Array.isArray(candidate.content.parts)) {
+    return {
+      ok: false,
+      error: 'Gemini API から有効な分析結果を取得できませんでした。',
+    };
+  }
+
+  const markdown = candidate.content.parts
+    .map(function (p) {
+      return p && typeof p.text === 'string' ? p.text : '';
+    })
+    .join('\n')
+    .trim();
+
+  if (!markdown) {
+    return {
+      ok: false,
+      error: 'Gemini API の応答本文が空でした。',
+    };
+  }
+
+  const grounding = candidate.groundingMetadata || {};
+  const chunks = Array.isArray(grounding.groundingChunks) ? grounding.groundingChunks : [];
+  const seenUrls = {};
+  const sources = [];
+
+  chunks.forEach(function (chunk) {
+    const web = chunk && chunk.web;
+    if (!web || !web.uri) return;
+    const uri = String(web.uri).trim();
+    if (!uri || seenUrls[uri]) return;
+    seenUrls[uri] = true;
+    sources.push({
+      title: String(web.title || uri).trim(),
+      url: uri,
+    });
+  });
+
+  const searchQueries = Array.isArray(grounding.webSearchQueries)
+    ? grounding.webSearchQueries.map(function (q) {
+        return String(q || '').trim();
+      }).filter(Boolean)
+    : [];
+
+  return {
+    ok: true,
+    report: {
+      code: String(body.code || '').trim().toUpperCase(),
+      name: String(body.name || '').trim(),
+      analyzedAt: new Date().toISOString(),
+      model: cfg.model,
+      usedWebSearch: useWebSearch,
+      markdown: markdown,
+      sources: sources,
+      searchQueries: searchQueries,
+    },
   };
 }

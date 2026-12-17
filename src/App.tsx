@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AiAnalysisModal } from './components/AiAnalysisModal';
 import { BookmarkletModal } from './components/BookmarkletModal';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { DiagnosisPanel } from './components/DiagnosisPanel';
@@ -30,6 +31,7 @@ import {
 } from './utils/calculator';
 import { deleteRemoteStocks, syncWithRemote } from './utils/cloudSync';
 import { downloadCsv } from './utils/csvExport';
+import { generateDiagnosis } from './utils/diagnosis';
 import {
   MarginParseError,
   parseHashImport,
@@ -70,6 +72,7 @@ export function App() {
   const [isBookmarkletModalOpen, setIsBookmarkletModalOpen] = useState(false);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [isStockManagerOpen, setIsStockManagerOpen] = useState(false);
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const [syncConfig, setSyncConfig] = useState<CloudSyncConfig | null>(() =>
@@ -446,6 +449,11 @@ export function App() {
   const latestFilteredRecord =
     filteredRecords.length > 0 ? filteredRecords[filteredRecords.length - 1] : null;
 
+  const latestDiagnosis = useMemo(
+    () => (latestFilteredRecord ? generateDiagnosis(latestFilteredRecord) : null),
+    [latestFilteredRecord]
+  );
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <Header
@@ -457,6 +465,7 @@ export function App() {
         onSelectStock={handleSelectStock}
         onDeleteStock={handleDeleteStock}
         onOpenPasteModal={() => openPasteModal('current')}
+        onOpenAiAnalysis={() => setIsAiModalOpen(true)}
         onOpenBookmarklet={() => setIsBookmarkletModalOpen(true)}
         onOpenSyncModal={() => setIsSyncModalOpen(true)}
         onManualSync={handleManualSync}
@@ -491,7 +500,10 @@ export function App() {
             {kpiSummary && <KpiCards kpi={kpiSummary} />}
 
             {latestFilteredRecord && (
-              <DiagnosisPanel latestRecord={latestFilteredRecord} />
+              <DiagnosisPanel
+                latestRecord={latestFilteredRecord}
+                onOpenAiAnalysis={() => setIsAiModalOpen(true)}
+              />
             )}
 
             <MainPriceChart records={filteredRecords} />
@@ -538,6 +550,17 @@ export function App() {
         onSelectStock={handleSelectStock}
         onDeleteStocks={handleDeleteStocks}
         onClose={() => setIsStockManagerOpen(false)}
+      />
+
+      <AiAnalysisModal
+        isOpen={isAiModalOpen}
+        stock={activeStock}
+        records={filteredRecords}
+        kpi={kpiSummary}
+        diagnosis={latestDiagnosis}
+        syncConfig={syncConfig}
+        onOpenSyncModal={() => setIsSyncModalOpen(true)}
+        onClose={() => setIsAiModalOpen(false)}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

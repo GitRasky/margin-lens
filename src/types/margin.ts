@@ -222,3 +222,25 @@ export type StockSortOption =
   | 'ratio_desc'
   | 'ratio_asc'
   | 'count_desc';
+
+/**
+ * AI 分析で参照した Web ソース情報
+ */
+export interface AiSourceLink {
+  title: string;
+  url: string;
+}
+
+/**
+ * AI 銘柄分析レポート
+ */
+export interface AiAnalysisReport {
+  code: string;
+  name: string;
+  analyzedAt: string;
+  model: string;
+  usedWebSearch: boolean;
+  markdown: string;
+  sources: AiSourceLink[];
+  searchQueries: string[];
+}

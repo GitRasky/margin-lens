@@ -1,10 +1,11 @@
-import { Activity, Crosshair } from 'lucide-react';
+import { Activity, Crosshair, Sparkles } from 'lucide-react';
 import type { CalculatedMarginRecord, DiagnosisTone } from '../types/margin';
 import { generateDiagnosis } from '../utils/diagnosis';
 import { formatPercent, formatSignedYen, formatYen } from '../utils/format';
 
 interface DiagnosisPanelProps {
   latestRecord: CalculatedMarginRecord;
+  onOpenAiAnalysis?: () => void;
 }
 
 const TONE_BADGE_CLASS: Record<DiagnosisTone, string> = {
@@ -14,7 +15,7 @@ const TONE_BADGE_CLASS: Record<DiagnosisTone, string> = {
   positive: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
 };
 
-export function DiagnosisPanel({ latestRecord }: DiagnosisPanelProps) {
+export function DiagnosisPanel({ latestRecord, onOpenAiAnalysis }: DiagnosisPanelProps) {
   const diagnosis = generateDiagnosis(latestRecord);
   const { buyAvgLine, sellAvgLine } = diagnosis.focusLines;
 
@@ -23,16 +24,30 @@ export function DiagnosisPanel({ latestRecord }: DiagnosisPanelProps) {
       aria-label="ルールベース自動診断"
       className="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Activity className="h-5 w-5 text-sky-400" />
           <h2 className="text-base font-bold text-slate-100">
             需給・建値 自動診断サマリー
           </h2>
         </div>
-        <span className="text-xs text-slate-400 tabular-nums">
-          基準日: {latestRecord.date}
-        </span>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="text-xs text-slate-400 tabular-nums">
+            基準日: {latestRecord.date}
+          </span>
+
+          {onOpenAiAnalysis && (
+            <button
+              type="button"
+              onClick={onOpenAiAnalysis}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 px-3.5 py-1.5 text-xs font-bold text-white shadow-md shadow-sky-500/20 transition hover:from-sky-400 hover:to-indigo-400"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              AI 銘柄分析
+            </button>
+          )}
+        </div>
       </div>
 
       {/* 3つのステータスバッジ */}
