@@ -211,3 +211,14 @@ export interface CloudSyncConfig {
  * 同期ステータス
  */
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
+
+/**
+ * 保存済み銘柄一覧の並び替えオプション
+ */
+export type StockSortOption =
+  | 'code_asc'
+  | 'name_asc'
+  | 'updated_desc'
+  | 'ratio_desc'
+  | 'ratio_asc'
+  | 'count_desc';

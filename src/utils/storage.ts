@@ -4,12 +4,55 @@ import type {
   DailyMarginRecord,
   MergeResult,
   ParsedImportResult,
+  StockSortOption,
   StockStore,
 } from '../types/margin';
 
 export const STORAGE_KEY = 'margin_lens_stocks_v1';
 export const ACTIVE_CODE_STORAGE_KEY = 'margin_lens_active_code_v1';
 export const CLOUD_SYNC_CONFIG_KEY = 'margin_lens_cloud_sync_v1';
+export const SORT_OPTION_STORAGE_KEY = 'margin_lens_sort_option_v1';
+
+const VALID_SORT_OPTIONS: StockSortOption[] = [
+  'code_asc',
+  'name_asc',
+  'updated_desc',
+  'ratio_desc',
+  'ratio_asc',
+  'count_desc',
+];
+
+/**
+ * 銘柄一覧の並び替え設定を読み込む
+ */
+export function loadSortOption(): StockSortOption {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return 'code_asc';
+    }
+    const raw = window.localStorage.getItem(SORT_OPTION_STORAGE_KEY) as StockSortOption | null;
+    if (raw && VALID_SORT_OPTIONS.includes(raw)) {
+      return raw;
+    }
+    return 'code_asc';
+  } catch {
+    return 'code_asc';
+  }
+}
+
+/**
+ * 銘柄一覧の並び替え設定を保存する
+ */
+export function saveSortOption(option: StockSortOption): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    window.localStorage.setItem(SORT_OPTION_STORAGE_KEY, option);
+  } catch {
+    // ストレージ書き込み不可環境では無視する
+  }
+}
 
 /**
  * 最後に選択されていた銘柄コードを読み込む
@@ -264,6 +307,18 @@ export function upsertStockRecords(
 export function deleteStock(currentStorage: AppStorage, code: string): AppStorage {
   const nextStorage: AppStorage = { ...currentStorage };
   delete nextStorage[code];
+  saveStorage(nextStorage);
+  return nextStorage;
+}
+
+/**
+ * 複数の指定銘柄をストレージから一括削除する
+ */
+export function deleteStocks(currentStorage: AppStorage, codes: string[]): AppStorage {
+  const nextStorage: AppStorage = { ...currentStorage };
+  for (const code of codes) {
+    delete nextStorage[code];
+  }
   saveStorage(nextStorage);
   return nextStorage;
 }

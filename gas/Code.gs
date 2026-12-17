@@ -185,11 +185,25 @@ function doPost(e) {
     }
 
     if (action === 'delete') {
-      const code = String(body.code || '').trim().toUpperCase();
-      if (!code) {
+      const targetCodes = [];
+      if (Array.isArray(body.codes)) {
+        body.codes.forEach(function (c) {
+          const normalized = String(c || '').trim().toUpperCase();
+          if (normalized) targetCodes.push(normalized);
+        });
+      }
+      if (body.code) {
+        const single = String(body.code).trim().toUpperCase();
+        if (single && targetCodes.indexOf(single) === -1) {
+          targetCodes.push(single);
+        }
+      }
+      if (targetCodes.length === 0) {
         return createJsonResponse({ ok: false, error: '削除対象の銘柄コードが指定されていません。' });
       }
-      delete remoteStorage[code];
+      targetCodes.forEach(function (code) {
+        delete remoteStorage[code];
+      });
       writeStorageToDrive(remoteStorage);
       return createJsonResponse({
         ok: true,

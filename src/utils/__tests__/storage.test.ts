@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AppStorage, DailyMarginRecord, ParsedImportResult, StockStore } from '../../types/margin';
-import { mergeAppStorages, mergeStockRecords } from '../storage';
+import { deleteStocks, mergeAppStorages, mergeStockRecords } from '../storage';
 
 function makeRecord(date: string, close: number): DailyMarginRecord {
   return {
@@ -144,5 +144,34 @@ describe('mergeAppStorages', () => {
     expect(merged['9984'].sourceUrl).toBe('https://kabutan.jp/stock/kabuka?code=9984&ashi=shin');
     expect(merged['285A'].records['2026-12-03'].close).toBe(12500);
     expect(merged['7203'].records['2026-12-01'].close).toBe(2600);
+  });
+});
+
+describe('deleteStocks', () => {
+  it('指定した複数銘柄を一括で削除し、対象外は残す', () => {
+    const initial: AppStorage = {
+      '9984': {
+        code: '9984',
+        name: 'ソフトバンクグループ',
+        updatedAt: '2026-12-05T00:00:00Z',
+        records: {},
+      },
+      '285A': {
+        code: '285A',
+        name: 'キオクシア',
+        updatedAt: '2026-12-05T00:00:00Z',
+        records: {},
+      },
+      '7203': {
+        code: '7203',
+        name: 'トヨタ自動車',
+        updatedAt: '2026-12-05T00:00:00Z',
+        records: {},
+      },
+    };
+
+    const next = deleteStocks(initial, ['9984', '7203']);
+    expect(Object.keys(next)).toEqual(['285A']);
+    expect(Object.keys(initial).sort()).toEqual(['285A', '7203', '9984']);
   });
 });

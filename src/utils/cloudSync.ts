@@ -104,6 +104,54 @@ export async function deleteRemoteStock(
 }
 
 /**
+ * Google ドライブ上の複数銘柄を一括削除する（旧版GASの場合は1件ずつフォールバック）
+ */
+export async function deleteRemoteStocks(
+  config: CloudSyncConfig,
+  codes: string[]
+): Promise<AppStorage> {
+  const normalized = codes.map((c) => c.trim().toUpperCase()).filter(Boolean);
+  if (normalized.length === 0) {
+    return {};
+  }
+  if (normalized.length === 1) {
+    return deleteRemoteStock(config, normalized[0]);
+  }
+
+  const baseUrl = normalizeGasUrl(config.gasUrl);
+  const res = await fetch(baseUrl, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      token: config.token.trim(),
+      action: 'delete',
+      codes: normalized,
+    }),
+  });
+
+  try {
+    const data = await parseGasJsonResponse(res);
+    return data.storage ?? {};
+  } catch (err) {
+    // 旧バージョンGAS（body.codeのみ対応）でエラーが返った場合は1件ずつ削除へフォールバック
+    if (
+      err instanceof Error &&
+      err.message.includes('削除対象の銘柄コードが指定されていません')
+    ) {
+      let latestStorage: AppStorage = {};
+      for (const code of normalized) {
+        latestStorage = await deleteRemoteStock(config, code);
+      }
+      return latestStorage;
+    }
+    throw err;
+  }
+}
+
+/**
  * スマホ等へ同期設定を引き継ぐための URL（#sync=...）を生成する
  */
 export function buildSyncShareUrl(baseUrl: string, config: CloudSyncConfig): string {

@@ -11,6 +11,7 @@ import { PasteImportModal } from './components/PasteImportModal';
 import { PeriodFilter } from './components/PeriodFilter';
 import { SavedStocksBar } from './components/SavedStocksBar';
 import { SecondaryCharts } from './components/SecondaryCharts';
+import { StockManagerModal } from './components/StockManagerModal';
 import { ToastContainer } from './components/Toast';
 import { createSampleSoftBankImport } from './data/sampleData';
 import type {
@@ -18,6 +19,7 @@ import type {
   CloudSyncConfig,
   ParsedImportResult,
   PeriodOption,
+  StockSortOption,
   SyncStatus,
   ToastMessage,
 } from './types/margin';
@@ -26,21 +28,24 @@ import {
   calculateMarginRecords,
   filterByPeriod,
 } from './utils/calculator';
-import { deleteRemoteStock, syncWithRemote } from './utils/cloudSync';
+import { deleteRemoteStocks, syncWithRemote } from './utils/cloudSync';
 import { downloadCsv } from './utils/csvExport';
 import {
   MarginParseError,
   parseHashImport,
   parseHashSyncConfig,
 } from './utils/parser';
+import { sortStocks } from './utils/stockList';
 import {
   clearSyncConfig,
-  deleteStock,
+  deleteStocks,
   loadActiveCode,
+  loadSortOption,
   loadStorage,
   loadSyncConfig,
   mergeAppStorages,
   saveActiveCode,
+  saveSortOption,
   saveStorage,
   saveSyncConfig,
   STORAGE_KEY,
@@ -59,10 +64,12 @@ export function App() {
     return keys[0] ?? '';
   });
   const [period, setPeriod] = useState<PeriodOption>('30d');
+  const [sortBy, setSortBy] = useState<StockSortOption>(() => loadSortOption());
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
   const [pasteModalMode, setPasteModalMode] = useState<'current' | 'new'>('current');
   const [isBookmarkletModalOpen, setIsBookmarkletModalOpen] = useState(false);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+  const [isStockManagerOpen, setIsStockManagerOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const [syncConfig, setSyncConfig] = useState<CloudSyncConfig | null>(() =>
@@ -94,6 +101,11 @@ export function App() {
   const handleSelectStock = useCallback((code: string) => {
     setActiveCode(code);
     saveActiveCode(code);
+  }, []);
+
+  const handleChangeSort = useCallback((nextSort: StockSortOption) => {
+    setSortBy(nextSort);
+    saveSortOption(nextSort);
   }, []);
 
   const openPasteModal = useCallback((mode: 'current' | 'new') => {
@@ -304,9 +316,8 @@ export function App() {
   }, [processHash, performCloudSync]);
 
   const stockList = useMemo(
-    () =>
-      Object.values(storage).sort((a, b) => a.code.localeCompare(b.code)),
-    [storage]
+    () => sortStocks(Object.values(storage), sortBy),
+    [storage, sortBy]
   );
 
   const activeStock = useMemo(() => {
@@ -340,23 +351,37 @@ export function App() {
     };
   }, [allCalculatedRecords]);
 
-  const handleDeleteStock = (code: string) => {
-    const target = storageRef.current[code];
-    const nextStorage = deleteStock(storageRef.current, code);
+  const handleDeleteStocks = (codes: string[]) => {
+    const uniqueCodes = Array.from(new Set(codes)).filter(
+      (c) => Boolean(storageRef.current[c])
+    );
+    if (uniqueCodes.length === 0) return;
+
+    const deletedLabels = uniqueCodes.map((c) => {
+      const s = storageRef.current[c];
+      return `(${s.code}) ${s.name}`;
+    });
+
+    const nextStorage = deleteStocks(storageRef.current, uniqueCodes);
     storageRef.current = nextStorage;
     storageSnapshotRef.current = JSON.stringify(nextStorage);
     setStorage(nextStorage);
-    const remainingKeys = Object.keys(nextStorage).sort();
-    setActiveCode(remainingKeys[0] ?? '');
 
-    if (target) {
-      addToast('info', `(${target.code}) ${target.name} のデータを削除しました。`);
+    if (!nextStorage[activeCode]) {
+      const nextSorted = sortStocks(Object.values(nextStorage), sortBy);
+      setActiveCode(nextSorted[0]?.code ?? '');
+    }
+
+    if (uniqueCodes.length === 1) {
+      addToast('info', `${deletedLabels[0]} のデータを削除しました。`);
+    } else {
+      addToast('info', `${uniqueCodes.length}銘柄のデータを削除しました。`);
     }
 
     const cfg = syncConfigRef.current;
     if (cfg?.autoSync) {
       setSyncStatus('syncing');
-      void deleteRemoteStock(cfg, code)
+      void deleteRemoteStocks(cfg, uniqueCodes)
         .then(() => {
           setSyncStatus('synced');
           setLastSyncedAt(new Date().toISOString());
@@ -371,6 +396,10 @@ export function App() {
           addToast('error', `ドライブ削除同期エラー: ${msg}`);
         });
     }
+  };
+
+  const handleDeleteStock = (code: string) => {
+    handleDeleteStocks([code]);
   };
 
   const handleSaveAndSyncConfig = async (nextConfig: CloudSyncConfig) => {
@@ -445,7 +474,10 @@ export function App() {
             <SavedStocksBar
               stocks={stockList}
               activeCode={activeStock.code}
+              sortBy={sortBy}
+              onChangeSort={handleChangeSort}
               onSelectStock={handleSelectStock}
+              onOpenManager={() => setIsStockManagerOpen(true)}
               onAddNewStock={() => openPasteModal('new')}
             />
 
@@ -494,6 +526,18 @@ export function App() {
         onClose={() => setIsSyncModalOpen(false)}
         onSaveAndSync={handleSaveAndSyncConfig}
         onDisconnect={handleDisconnectSync}
+      />
+
+      <StockManagerModal
+        isOpen={isStockManagerOpen}
+        stocks={stockList}
+        activeCode={activeStock?.code ?? ''}
+        sortBy={sortBy}
+        syncConfig={syncConfig}
+        onChangeSort={handleChangeSort}
+        onSelectStock={handleSelectStock}
+        onDeleteStocks={handleDeleteStocks}
+        onClose={() => setIsStockManagerOpen(false)}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
