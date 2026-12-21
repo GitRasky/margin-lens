@@ -3,6 +3,7 @@ import {
   ExternalLink,
   Layers,
   Plus,
+  RefreshCw,
   Search,
   Settings2,
   X,
@@ -20,6 +21,7 @@ interface SavedStocksBarProps {
   onChangeSort: (sort: StockSortOption) => void;
   onSelectStock: (code: string) => void;
   onOpenManager: () => void;
+  onOpenAutoUpdate: () => void;
   onAddNewStock: () => void;
 }
 
@@ -39,6 +41,7 @@ export function SavedStocksBar({
   onChangeSort,
   onSelectStock,
   onOpenManager,
+  onOpenAutoUpdate,
   onAddNewStock,
 }: SavedStocksBarProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -227,6 +230,15 @@ export function SavedStocksBar({
 
         {/* 右側アクションボタン群 */}
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenAutoUpdate}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25"
+          >
+            <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
+            一括自動更新
+          </button>
+
           <button
             type="button"
             onClick={onOpenManager}

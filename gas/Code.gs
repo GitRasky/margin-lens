@@ -18,7 +18,14 @@ const FOLDER_NAME = 'MarginLens';
 const DATA_FILE_NAME = 'margin-lens-data.json';
 
 // AI 銘柄分析用 Gemini API 設定（APIキーは「プロジェクトの設定 → スクリプト プロパティ」の GEMINI_API_KEY に設定推奨）
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+// GEMINI_MODEL はカンマ区切りで複数指定でき、503/429時に自動で次の候補へフォールバックします
+// GEMINI_THINKING_LEVEL（既定: low）で Gemini 4 系の思考時間を短縮できます
+const DEFAULT_GEMINI_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+];
+const DEFAULT_GEMINI_THINKING_LEVEL = 'low';
 const GEMINI_API_KEY_FALLBACK = '';
 
 /**
@@ -175,6 +182,11 @@ function doPost(e) {
     // AI 分析はドライブ書き込みを行わないためロックを取得せず即実行する
     if (action === 'ai_analyze') {
       return createJsonResponse(handleAiAnalyzeServer(body));
+    }
+
+    // 株探 HTML 取得はネットワーク待ちが長いためロック外で実行し、書き込み時のみ短時間ロックする
+    if (action === 'fetch_kabutan') {
+      return createJsonResponse(handleFetchKabutanServer(body));
     }
 
     lock = LockService.getScriptLock();
@@ -691,31 +703,54 @@ function parseImportPayloadServer(payload) {
 function getGeminiConfig() {
   const props = PropertiesService.getScriptProperties();
   const apiKey = (props.getProperty('GEMINI_API_KEY') || GEMINI_API_KEY_FALLBACK || '').trim();
-  const model = (props.getProperty('GEMINI_MODEL') || DEFAULT_GEMINI_MODEL).trim();
-  return { apiKey: apiKey, model: model };
+  const rawModels = String(props.getProperty('GEMINI_MODEL') || '').trim();
+  const parsedModels = rawModels
+    ? rawModels
+        .split(',')
+        .map(function (m) {
+          return m.trim();
+        })
+        .filter(Boolean)
+    : [];
+  const models = parsedModels.length > 0 ? parsedModels : DEFAULT_GEMINI_MODELS.slice();
+  const thinkingLevel = String(
+    props.getProperty('GEMINI_THINKING_LEVEL') || DEFAULT_GEMINI_THINKING_LEVEL
+  )
+    .trim()
+    .toLowerCase();
+  return { apiKey: apiKey, models: models, thinkingLevel: thinkingLevel };
 }
 
-function handleAiAnalyzeServer(body) {
-  const cfg = getGeminiConfig();
-  if (!cfg.apiKey) {
-    return {
-      ok: false,
-      error:
-        'Gemini API キーが未設定です。Google Apps Script の「プロジェクトの設定 → スクリプト プロパティ」に GEMINI_API_KEY を追加してください。',
-    };
-  }
-
-  const prompt = String(body.prompt || '').trim();
-  if (!prompt) {
-    return { ok: false, error: '分析プロンプトが空です。' };
-  }
-
-  const useWebSearch = body.useWebSearch !== false;
+function callGeminiOnceServer(
+  apiKey,
+  model,
+  prompt,
+  useWebSearch,
+  thinkingLevel,
+  code,
+  name
+) {
   const endpoint =
     'https://generativelanguage.googleapis.com/v1beta/models/' +
-    encodeURIComponent(cfg.model) +
+    encodeURIComponent(model) +
     ':generateContent?key=' +
-    encodeURIComponent(cfg.apiKey);
+    encodeURIComponent(apiKey);
+
+  const generationConfig = {
+    temperature: 0.3,
+    maxOutputTokens: 2500,
+  };
+
+  // Gemini 4 系（Hydrogen 等）のデフォルト長考を抑え、応答速度を大幅に短縮する
+  const lowerModel = String(model || '').toLowerCase();
+  if (
+    thinkingLevel &&
+    (lowerModel.indexOf('hydrogen') !== -1 || lowerModel.indexOf('gemini-4') !== -1)
+  ) {
+    generationConfig.thinkingConfig = {
+      thinkingLevel: thinkingLevel,
+    };
+  }
 
   const payload = {
     contents: [
@@ -724,10 +759,7 @@ function handleAiAnalyzeServer(body) {
         parts: [{ text: prompt }],
       },
     ],
-    generationConfig: {
-      temperature: 0.3,
-      maxOutputTokens: 2500,
-    },
+    generationConfig: generationConfig,
   };
 
   if (useWebSearch) {
@@ -757,6 +789,7 @@ function handleAiAnalyzeServer(body) {
         : responseText || 'HTTP ' + statusCode;
     return {
       ok: false,
+      statusCode: statusCode,
       error: 'Gemini API エラー (' + statusCode + '): ' + apiErrMsg,
     };
   }
@@ -765,6 +798,7 @@ function handleAiAnalyzeServer(body) {
   if (!candidate || !candidate.content || !Array.isArray(candidate.content.parts)) {
     return {
       ok: false,
+      statusCode: 500,
       error: 'Gemini API から有効な分析結果を取得できませんでした。',
     };
   }
@@ -779,6 +813,7 @@ function handleAiAnalyzeServer(body) {
   if (!markdown) {
     return {
       ok: false,
+      statusCode: 500,
       error: 'Gemini API の応答本文が空でした。',
     };
   }
@@ -801,22 +836,373 @@ function handleAiAnalyzeServer(body) {
   });
 
   const searchQueries = Array.isArray(grounding.webSearchQueries)
-    ? grounding.webSearchQueries.map(function (q) {
-        return String(q || '').trim();
-      }).filter(Boolean)
+    ? grounding.webSearchQueries
+        .map(function (q) {
+          return String(q || '').trim();
+        })
+        .filter(Boolean)
     : [];
 
   return {
     ok: true,
     report: {
-      code: String(body.code || '').trim().toUpperCase(),
-      name: String(body.name || '').trim(),
+      code: String(code || '').trim().toUpperCase(),
+      name: String(name || '').trim(),
       analyzedAt: new Date().toISOString(),
-      model: cfg.model,
+      model: model,
       usedWebSearch: useWebSearch,
       markdown: markdown,
       sources: sources,
       searchQueries: searchQueries,
     },
   };
+}
+
+function handleAiAnalyzeServer(body) {
+  const cfg = getGeminiConfig();
+  if (!cfg.apiKey) {
+    return {
+      ok: false,
+      error:
+        'Gemini API キーが未設定です。Google Apps Script の「プロジェクトの設定 → スクリプト プロパティ」に GEMINI_API_KEY を追加してください。',
+    };
+  }
+
+  const prompt = String(body.prompt || '').trim();
+  if (!prompt) {
+    return { ok: false, error: '分析プロンプトが空です。' };
+  }
+
+  const useWebSearch = body.useWebSearch !== false;
+  const failures = [];
+
+  for (let i = 0; i < cfg.models.length; i += 1) {
+    const model = cfg.models[i];
+    let result = callGeminiOnceServer(
+      cfg.apiKey,
+      model,
+      prompt,
+      useWebSearch,
+      cfg.thinkingLevel,
+      body.code,
+      body.name
+    );
+
+    if (result.ok) {
+      return result;
+    }
+
+    // 一時的なサーバー混雑(503)や5xxエラー時は2秒待機して同モデルを1回リトライ
+    if (result.statusCode === 503 || result.statusCode >= 500) {
+      Utilities.sleep(2000);
+      result = callGeminiOnceServer(
+        cfg.apiKey,
+        model,
+        prompt,
+        useWebSearch,
+        cfg.thinkingLevel,
+        body.code,
+        body.name
+      );
+      if (result.ok) {
+        return result;
+      }
+    }
+
+    failures.push('[' + model + '] ' + result.error);
+
+    // API キー自体が無効な場合(401/403)は即座にエラー返却
+    if (result.statusCode === 401 || result.statusCode === 403) {
+      return { ok: false, error: result.error };
+    }
+  }
+
+  return {
+    ok: false,
+    error: 'すべての候補モデルで分析に失敗しました: ' + failures.join(' / '),
+  };
+}
+
+/**
+ * 外部通信権限（UrlFetchApp）を手動承認・確認するためのテスト用関数
+ */
+function authorizeExternalRequest() {
+  const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/', {
+    muteHttpExceptions: true,
+  });
+  Logger.log('外部通信OK HTTPステータス: ' + res.getResponseCode());
+}
+
+/* ============================================================================
+ * 株探（Kabutan）日次信用残ページ 自動取得・パース・ドライブ保存
+ * ============================================================================ */
+
+function decodeHtmlEntitiesServer(input) {
+  return String(input || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, function (_m, hex) {
+      return String.fromCharCode(parseInt(hex, 16));
+    })
+    .replace(/&#(\d+);/g, function (_m, dec) {
+      return String.fromCharCode(parseInt(dec, 10));
+    });
+}
+
+function stripHtmlTagsServer(htmlFragment) {
+  return decodeHtmlEntitiesServer(
+    String(htmlFragment || '')
+      .replace(/<br\s*\/?>/gi, '')
+      .replace(/<[^>]+>/g, '')
+  )
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+function extractTitleFromHtmlServer(html) {
+  const m = String(html || '').match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (!m) return '';
+  return decodeHtmlEntitiesServer(m[1].replace(/<[^>]+>/g, ''))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractTablesFromHtmlServer(html) {
+  const cleaned = String(html || '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+
+  const tables = [];
+  const tableRegex = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
+  let tableMatch;
+
+  while ((tableMatch = tableRegex.exec(cleaned)) !== null) {
+    const tableHtml = tableMatch[1];
+    const rows = [];
+    const trRegex = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    let trMatch;
+
+    while ((trMatch = trRegex.exec(tableHtml)) !== null) {
+      const trHtml = trMatch[1];
+      const cells = [];
+      const cellRegex = /<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+      let cellMatch;
+
+      while ((cellMatch = cellRegex.exec(trHtml)) !== null) {
+        cells.push(stripHtmlTagsServer(cellMatch[2]));
+      }
+
+      if (cells.length > 0 && cells.some(function (c) { return c.length > 0; })) {
+        rows.push(cells);
+      }
+    }
+
+    if (rows.length >= 2) {
+      tables.push(rows);
+    }
+  }
+
+  return tables;
+}
+
+function findDailyMarginTableServer(tables) {
+  for (let i = 0; i < tables.length; i += 1) {
+    const rows = tables[i];
+    const headerStart = rows.findIndex(function (r) {
+      return r.some(function (c) {
+        return c.indexOf('日付') !== -1;
+      });
+    });
+    if (headerStart === -1) continue;
+
+    const sliced = rows.slice(headerStart);
+    const allText = sliced
+      .map(function (r) {
+        return r.join(' ');
+      })
+      .join(' ');
+
+    if (
+      allText.indexOf('売り残') === -1 ||
+      allText.indexOf('買い残') === -1 ||
+      allText.indexOf('信用') === -1
+    ) {
+      continue;
+    }
+
+    if (allText.indexOf('前週比') !== -1) {
+      continue;
+    }
+
+    const headCells = sliced
+      .slice(0, 3)
+      .reduce(function (acc, r) {
+        return acc.concat(r);
+      }, []);
+
+    const hasAmt =
+      (headCells.some(function (c) {
+        return c.indexOf('売り残(額)') !== -1;
+      }) &&
+        headCells.some(function (c) {
+          return c.indexOf('買い残(額)') !== -1;
+        })) ||
+      headCells.some(function (c) {
+        return c.indexOf('金額') !== -1;
+      });
+
+    if (hasAmt && sliced.length >= 2) {
+      return sliced;
+    }
+  }
+  return null;
+}
+
+function buildKabutanCandidateUrlsServer(code, sourceUrl, urlTemplate) {
+  const candidates = [];
+  const seen = {};
+
+  function add(url) {
+    const trimmed = String(url || '').trim();
+    if (!trimmed) return;
+    if (!/^https?:\/\//i.test(trimmed)) return;
+    if (trimmed.toLowerCase().indexOf('weekly') !== -1) return;
+    if (seen[trimmed]) return;
+    seen[trimmed] = true;
+    candidates.push(trimmed);
+  }
+
+  add(sourceUrl);
+  if (urlTemplate && String(urlTemplate).indexOf('{CODE}') !== -1) {
+    add(String(urlTemplate).replace(/\{CODE\}/g, encodeURIComponent(code)));
+  }
+  add('https://kabutan.jp/stock/kabuka?code=' + encodeURIComponent(code) + '&ashi=shin');
+  add(
+    'https://s.kabutan.jp/stocks/' +
+      encodeURIComponent(code) +
+      '/historical_prices/daily/'
+  );
+
+  return candidates;
+}
+
+function handleFetchKabutanServer(body) {
+  const code = String(body.code || '').trim().toUpperCase();
+  if (!/^[0-9A-Za-z]{4}$/.test(code)) {
+    return { ok: false, error: '銘柄コードが不正です: ' + code };
+  }
+
+  const candidateUrls = buildKabutanCandidateUrlsServer(
+    code,
+    body.sourceUrl,
+    body.urlTemplate
+  );
+  const attempts = [];
+  let matchedParsed = null;
+  let usedUrl = '';
+
+  for (let i = 0; i < candidateUrls.length; i += 1) {
+    const url = candidateUrls[i];
+    try {
+      const response = UrlFetchApp.fetch(url, {
+        method: 'get',
+        followRedirects: true,
+        muteHttpExceptions: true,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'ja,en-US;q=0.9,en;q=0.8',
+        },
+      });
+
+      const status = response.getResponseCode();
+      const html = response.getContentText('UTF-8');
+      const title = extractTitleFromHtmlServer(html);
+
+      if (status < 200 || status >= 300) {
+        attempts.push(url + ' (HTTP ' + status + ')');
+        continue;
+      }
+
+      const tables = extractTablesFromHtmlServer(html);
+      const marginTable = findDailyMarginTableServer(tables);
+      if (!marginTable) {
+        attempts.push(
+          url +
+            ' (HTTP ' +
+            status +
+            ', タイトル: ' +
+            (title || '不明') +
+            ', 日次信用残テーブル未検出)'
+        );
+        continue;
+      }
+
+      const payload = {
+        sourceUrl: url,
+        pageTitle: title || String(body.name || '') + '【' + code + '】',
+        headers: marginTable[0],
+        rows: marginTable.slice(1),
+      };
+
+      matchedParsed = parseImportPayloadServer(payload);
+      // クライアント側で既知の正式銘柄名があり、取得タイトルからコードのみ返った場合は補完
+      if (
+        body.name &&
+        String(body.name).trim() &&
+        (!matchedParsed.name || matchedParsed.name === matchedParsed.code)
+      ) {
+        matchedParsed.name = String(body.name).trim();
+      }
+      usedUrl = url;
+      break;
+    } catch (err) {
+      attempts.push(
+        url + ' (取得エラー: ' + (err && err.message ? err.message : '不明') + ')'
+      );
+    }
+  }
+
+  if (!matchedParsed) {
+    return {
+      ok: false,
+      error:
+        '日次信用残テーブルを取得できませんでした。試行結果: ' + attempts.join(' / '),
+    };
+  }
+
+  // ドライブ書き込み時のみ短時間ロックして競合を防ぐ
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    const remoteStorage = readStorageFromDrive();
+    const mergeResult = mergeStockRecordsServer(
+      remoteStorage[matchedParsed.code],
+      matchedParsed
+    );
+    remoteStorage[matchedParsed.code] = mergeResult.store;
+    writeStorageToDrive(remoteStorage);
+
+    return {
+      ok: true,
+      code: mergeResult.store.code,
+      name: mergeResult.store.name,
+      sourceUrl: usedUrl,
+      totalImported: mergeResult.totalImported,
+      addedCount: mergeResult.addedCount,
+      updatedCount: mergeResult.updatedCount,
+      store: mergeResult.store,
+    };
+  } finally {
+    try {
+      lock.releaseLock();
+    } catch (ignore) {
+      // ロック未取得時の解放エラーは無視
+    }
+  }
 }

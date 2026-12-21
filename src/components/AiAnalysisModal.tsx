@@ -82,6 +82,19 @@ function renderInlineMarkdown(text: string): ReactNode[] {
   });
 }
 
+const AI_WEB_SEARCH_KEY = 'margin_lens_ai_web_search_v1';
+
+function loadInitialWebSearch(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return false;
+    }
+    return window.localStorage.getItem(AI_WEB_SEARCH_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 const EXTERNAL_AI_SERVICES = [
   { id: 'gemini', label: 'Gemini で開く', url: 'https://gemini.google.com/app' },
   { id: 'chatgpt', label: 'ChatGPT で開く', url: 'https://chatgpt.com/' },
@@ -99,7 +112,9 @@ export function AiAnalysisModal({
   onClose,
 }: AiAnalysisModalProps) {
   const [focusNote, setFocusNote] = useState('');
-  const [useWebSearch, setUseWebSearch] = useState(true);
+  const [useWebSearch, setUseWebSearch] = useState<boolean>(() =>
+    loadInitialWebSearch()
+  );
   const [report, setReport] = useState<AiAnalysisReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -282,16 +297,31 @@ export function AiAnalysisModal({
               />
             </div>
 
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-              <input
-                type="checkbox"
-                checked={useWebSearch}
-                onChange={(e) => setUseWebSearch(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-600 bg-slate-800 accent-sky-400"
-              />
-              <Globe className="h-3.5 w-3.5 text-sky-400" />
-              Google 検索で最新ニュース・決算・材料を自動収集して分析する
-            </label>
+            <div className="space-y-1">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={useWebSearch}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setUseWebSearch(checked);
+                    try {
+                      window.localStorage.setItem(AI_WEB_SEARCH_KEY, String(checked));
+                    } catch {
+                      // 保存不可環境では無視する
+                    }
+                  }}
+                  className="h-4 w-4 rounded border-slate-600 bg-slate-800 accent-sky-400"
+                />
+                <Globe className="h-3.5 w-3.5 text-sky-400" />
+                Google 検索で最新ニュース・決算・材料を自動収集して分析する
+              </label>
+              {!useWebSearch && (
+                <p className="pl-6 text-[11px] text-slate-500">
+                  ※無料枠向け高速モード（最新ニュース込みの Web 分析は下の外部 AI ボタンから無料利用できます）
+                </p>
+              )}
+            </div>
 
             {/* 主実行ボタン（GAS + Gemini） */}
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -541,11 +571,15 @@ export function AiAnalysisModal({
                     <code className="rounded bg-slate-800 px-1 py-0.5 text-sky-300">
                       GEMINI_API_KEY
                     </code>{' '}
-                    に API キーを登録して保存します（モデルを変更したい場合は任意で{' '}
+                    に API キーを登録して保存します（モデルを変更・予備設定したい場合は任意で{' '}
                     <code className="rounded bg-slate-800 px-1 py-0.5 text-sky-300">
                       GEMINI_MODEL
                     </code>{' '}
-                    も設定できます）。
+                    にカンマ区切りで複数指定でき、503/429時に自動フォールバックします。例：
+                    <code className="rounded bg-slate-800 px-1 py-0.5 text-slate-300">
+                      gemini-3.8-flash,gemini-3.5-flash-lite,gemini-4-hydrogen
+                    </code>
+                    ）。
                   </li>
                   <li>
                     下の「最新 GAS コードをコピー」から最新の <code className="text-slate-200">Code.gs</code>{' '}

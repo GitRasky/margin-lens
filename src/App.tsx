@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiAnalysisModal } from './components/AiAnalysisModal';
+import { AutoUpdateModal } from './components/AutoUpdateModal';
 import { BookmarkletModal } from './components/BookmarkletModal';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { DiagnosisPanel } from './components/DiagnosisPanel';
@@ -73,6 +74,7 @@ export function App() {
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [isStockManagerOpen, setIsStockManagerOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
+  const [isAutoUpdateOpen, setIsAutoUpdateOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const [syncConfig, setSyncConfig] = useState<CloudSyncConfig | null>(() =>
@@ -440,6 +442,19 @@ export function App() {
     handleImportSuccess(sample);
   };
 
+  const handleStockAutoUpdated = useCallback((updatedStore: typeof storage[string]) => {
+    const nextStorage: AppStorage = {
+      ...storageRef.current,
+      [updatedStore.code]: updatedStore,
+    };
+    saveStorage(nextStorage);
+    storageRef.current = nextStorage;
+    storageSnapshotRef.current = JSON.stringify(nextStorage);
+    setStorage(nextStorage);
+    setSyncStatus('synced');
+    setLastSyncedAt(new Date().toISOString());
+  }, []);
+
   const handleExportCsv = () => {
     if (!activeStock || allCalculatedRecords.length === 0) return;
     downloadCsv(activeStock.code, allCalculatedRecords);
@@ -487,6 +502,7 @@ export function App() {
               onChangeSort={handleChangeSort}
               onSelectStock={handleSelectStock}
               onOpenManager={() => setIsStockManagerOpen(true)}
+              onOpenAutoUpdate={() => setIsAutoUpdateOpen(true)}
               onAddNewStock={() => openPasteModal('new')}
             />
 
@@ -561,6 +577,15 @@ export function App() {
         syncConfig={syncConfig}
         onOpenSyncModal={() => setIsSyncModalOpen(true)}
         onClose={() => setIsAiModalOpen(false)}
+      />
+
+      <AutoUpdateModal
+        isOpen={isAutoUpdateOpen}
+        stocks={stockList}
+        syncConfig={syncConfig}
+        onOpenSyncModal={() => setIsSyncModalOpen(true)}
+        onStockUpdated={handleStockAutoUpdated}
+        onClose={() => setIsAutoUpdateOpen(false)}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
