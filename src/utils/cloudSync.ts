@@ -1,10 +1,16 @@
-import type { AppStorage, CloudSyncConfig, StockStore } from '../types/margin';
+import type {
+  AppStorage,
+  CloudSyncConfig,
+  ScheduledUpdateSummary,
+  StockStore,
+} from '../types/margin';
 
 interface GasBaseResponse {
   ok: boolean;
   error?: string;
   message?: string;
   storage?: AppStorage;
+  lastScheduledUpdate?: ScheduledUpdateSummary | null;
 }
 
 function normalizeGasUrl(gasUrl: string): string {
@@ -61,6 +67,20 @@ export async function syncWithRemote(
   config: CloudSyncConfig,
   localStorageData: AppStorage
 ): Promise<AppStorage> {
+  const result = await syncWithRemoteDetailed(config, localStorageData);
+  return result.storage;
+}
+
+/**
+ * ローカルデータを送信して Google ドライブ側とマージ同期し、最新ストレージと定時実行履歴を返す
+ */
+export async function syncWithRemoteDetailed(
+  config: CloudSyncConfig,
+  localStorageData: AppStorage
+): Promise<{
+  storage: AppStorage;
+  lastScheduledUpdate: ScheduledUpdateSummary | null;
+}> {
   const baseUrl = normalizeGasUrl(config.gasUrl);
   const res = await fetch(baseUrl, {
     method: 'POST',
@@ -76,7 +96,10 @@ export async function syncWithRemote(
     }),
   });
   const data = await parseGasJsonResponse(res);
-  return data.storage ?? {};
+  return {
+    storage: data.storage ?? {},
+    lastScheduledUpdate: data.lastScheduledUpdate ?? null,
+  };
 }
 
 /**
@@ -170,5 +193,5 @@ export function getKabutanUrl(stock: Pick<StockStore, 'code' | 'sourceUrl'>): st
   if (stock.sourceUrl && /^https?:\/\//i.test(stock.sourceUrl)) {
     return stock.sourceUrl;
   }
-  return `https://kabutan.jp/stock/kabuka?code=${encodeURIComponent(stock.code)}&ashi=shin`;
+  return `https://kabutan.jp/stock/kabuka/?code=${encodeURIComponent(stock.code)}&margin_balances=1&ashi=day`;
 }

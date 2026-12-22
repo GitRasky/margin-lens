@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Cloud,
   ExternalLink,
   Loader2,
@@ -10,7 +11,11 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CloudSyncConfig, StockStore } from '../types/margin';
+import type {
+  CloudSyncConfig,
+  ScheduledUpdateSummary,
+  StockStore,
+} from '../types/margin';
 import { getKabutanUrl } from '../utils/cloudSync';
 import {
   buildStockFetchUrl,
@@ -22,6 +27,7 @@ interface AutoUpdateModalProps {
   isOpen: boolean;
   stocks: StockStore[];
   syncConfig: CloudSyncConfig | null;
+  lastScheduledUpdate?: ScheduledUpdateSummary | null;
   onOpenSyncModal: () => void;
   onStockUpdated: (updatedStore: StockStore) => void;
   onClose: () => void;
@@ -46,6 +52,7 @@ export function AutoUpdateModal({
   isOpen,
   stocks,
   syncConfig,
+  lastScheduledUpdate = null,
   onOpenSyncModal,
   onStockUpdated,
   onClose,
@@ -57,6 +64,7 @@ export function AutoUpdateModal({
   const [totalCount, setTotalCount] = useState(0);
   const [currentCode, setCurrentCode] = useState<string | null>(null);
   const [summaryText, setSummaryText] = useState<string | null>(null);
+  const [showTimerGuide, setShowTimerGuide] = useState(false);
   const cancelRef = useRef(false);
 
   const urlTemplate = useMemo(() => extractKabutanUrlTemplate(stocks), [stocks]);
@@ -242,6 +250,49 @@ export function AutoUpdateModal({
             </div>
           )}
 
+          {/* 定時タイマー最終実行結果 */}
+          {lastScheduledUpdate && (
+            <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
+                  <Clock className="h-3.5 w-3.5 text-sky-400" />
+                  定時タイマー最終実行:{' '}
+                  {new Date(lastScheduledUpdate.ranAt).toLocaleString('ja-JP', {
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+                <span className="text-slate-300">
+                  成功{' '}
+                  <strong className="text-emerald-400">
+                    {lastScheduledUpdate.successCount}件
+                  </strong>{' '}
+                  / 失敗{' '}
+                  <strong
+                    className={
+                      lastScheduledUpdate.errorCount > 0
+                        ? 'text-rose-400'
+                        : 'text-slate-400'
+                    }
+                  >
+                    {lastScheduledUpdate.errorCount}件
+                  </strong>
+                  （全{lastScheduledUpdate.total}件中 {lastScheduledUpdate.processed}件処理）
+                </span>
+              </div>
+              {lastScheduledUpdate.errors && lastScheduledUpdate.errors.length > 0 && (
+                <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[11px] text-rose-300">
+                  {lastScheduledUpdate.errors.map((errMsg, idx) => (
+                    <li key={idx}>{errMsg}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           {/* 進捗バー */}
           {totalCount > 0 && (
             <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
@@ -369,6 +420,57 @@ export function AutoUpdateModal({
               取得に失敗した銘柄がある場合は、一度その銘柄の株探「日次信用残」ページでブックマークレットを実行して取り込むと、正確な巡回URLが自動記憶されます。また、最新の <code className="text-rose-100">Code.gs</code> を新バージョンでデプロイ済みかもご確認ください。
             </div>
           )}
+
+          {/* 毎営業日 19時頃の自動更新タイマー設定手順 */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70">
+            <button
+              type="button"
+              onClick={() => setShowTimerGuide((prev) => !prev)}
+              className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-slate-300 hover:text-sky-300"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Clock className="h-3.5 w-3.5 text-sky-400" />
+                毎営業日 19時頃の自動更新タイマー設定手順（GAS トリガー）
+              </span>
+              <span className="text-slate-400">{showTimerGuide ? '▲ 閉じる' : '▼ 開く'}</span>
+            </button>
+            {showTimerGuide && (
+              <div className="space-y-2 border-t border-slate-800 px-4 py-3 text-xs leading-relaxed text-slate-400">
+                <ol className="list-decimal space-y-1.5 pl-4">
+                  <li>
+                    Google Apps Script の左メニューから{' '}
+                    <span className="font-semibold text-slate-200">
+                      「トリガー（時計アイコン）」
+                    </span>{' '}
+                    を開き、右下の{' '}
+                    <span className="font-semibold text-slate-200">
+                      「トリガーを追加」
+                    </span>{' '}
+                    をクリックします。
+                  </li>
+                  <li>
+                    以下のように設定して{' '}
+                    <span className="font-semibold text-slate-200">「保存」</span>{' '}
+                    します：
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-slate-300">
+                      <li>
+                        実行する関数:{' '}
+                        <code className="rounded bg-slate-800 px-1 py-0.5 text-sky-300">
+                          scheduledDailyMarginUpdate
+                        </code>
+                      </li>
+                      <li>イベントのソース: <strong>時間主導型</strong></li>
+                      <li>時間ベースのトリガーのタイプ: <strong>日付ベースのタイマー</strong></li>
+                      <li>時刻を選択: <strong>午後 7 時〜8 時</strong></li>
+                    </ul>
+                  </li>
+                  <li>
+                    土日（週末）は自動でスキップされ、平日の 19 時台に全銘柄が 2.5 秒間隔で自動更新されます（追加の権限承認は不要です）。
+                  </li>
+                </ol>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* フッター */}

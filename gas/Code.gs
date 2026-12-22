@@ -145,6 +145,7 @@ function doGet(e) {
     return createJsonResponse({
       ok: true,
       storage: storage,
+      lastScheduledUpdate: getLastScheduledUpdateServer(),
     });
   } catch (err) {
     return createJsonResponse({
@@ -204,6 +205,7 @@ function doPost(e) {
       return createJsonResponse({
         ok: true,
         storage: merged,
+        lastScheduledUpdate: getLastScheduledUpdateServer(),
       });
     }
 
@@ -1023,7 +1025,7 @@ function findDailyMarginTableServer(tables) {
     const sliced = rows.slice(headerStart);
     const allText = sliced
       .map(function (r) {
-        return r.join(' ');
+        return r.map(normalizeHeaderTextServer).join(' ');
       })
       .join(' ');
 
@@ -1042,7 +1044,7 @@ function findDailyMarginTableServer(tables) {
     const headCells = sliced
       .slice(0, 3)
       .reduce(function (acc, r) {
-        return acc.concat(r);
+        return acc.concat(r.map(normalizeHeaderTextServer));
       }, []);
 
     const hasAmt =
@@ -1077,16 +1079,24 @@ function buildKabutanCandidateUrlsServer(code, sourceUrl, urlTemplate) {
     candidates.push(trimmed);
   }
 
-  add(sourceUrl);
-  if (urlTemplate && String(urlTemplate).indexOf('{CODE}') !== -1) {
-    add(String(urlTemplate).replace(/\{CODE\}/g, encodeURIComponent(code)));
-  }
-  add('https://kabutan.jp/stock/kabuka?code=' + encodeURIComponent(code) + '&ashi=shin');
+  // 最優先：スマホ版株探の日次信用残URL（GAS から HTTP 200 で直接取得可能）
   add(
     'https://s.kabutan.jp/stocks/' +
       encodeURIComponent(code) +
-      '/historical_prices/daily/'
+      '/historical_margins/daily/'
   );
+
+  // 次点：s.kabutan.jp の個別保存 URL / テンプレート
+  if (sourceUrl && String(sourceUrl).toLowerCase().indexOf('s.kabutan.jp') !== -1) {
+    add(sourceUrl);
+  }
+  if (
+    urlTemplate &&
+    String(urlTemplate).toLowerCase().indexOf('s.kabutan.jp') !== -1 &&
+    String(urlTemplate).indexOf('{CODE}') !== -1
+  ) {
+    add(String(urlTemplate).replace(/\{CODE\}/g, encodeURIComponent(code)));
+  }
 
   return candidates;
 }
@@ -1132,13 +1142,33 @@ function handleFetchKabutanServer(body) {
       const tables = extractTablesFromHtmlServer(html);
       const marginTable = findDailyMarginTableServer(tables);
       if (!marginTable) {
+        const preview = tables
+          .slice(0, 5)
+          .map(function (t, idx) {
+            return (
+              'T' +
+              (idx + 1) +
+              ':[' +
+              t
+                .slice(0, 2)
+                .map(function (r) {
+                  return r.join('|');
+                })
+                .join(' / ') +
+              ']'
+            );
+          })
+          .join(', ');
         attempts.push(
           url +
             ' (HTTP ' +
             status +
             ', タイトル: ' +
             (title || '不明') +
-            ', 日次信用残テーブル未検出)'
+            ', テーブル数: ' +
+            tables.length +
+            (preview ? ', 先頭内容: ' + preview : '') +
+            ')'
         );
         continue;
       }
@@ -1205,4 +1235,122 @@ function handleFetchKabutanServer(body) {
       // ロック未取得時の解放エラーは無視
     }
   }
+}
+
+/* ============================================================================
+ * 毎営業日 19時頃 時間主導型トリガー用 定時自動更新
+ * ※ 追加の OAuth 権限エラーを防ぐため ScriptApp は使用せず、
+ *    GAS 左メニュー「トリガー（時計アイコン）」から本関数を登録してください。
+ * ============================================================================ */
+
+const LAST_SCHEDULED_UPDATE_KEY = 'LAST_SCHEDULED_UPDATE';
+
+function getLastScheduledUpdateServer() {
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty(LAST_SCHEDULED_UPDATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (ignore) {
+    return null;
+  }
+}
+
+/**
+ * 毎営業日 19時〜20時のトリガーから呼び出される全銘柄自動更新関数
+ */
+function scheduledDailyMarginUpdate() {
+  const startedAt = Date.now();
+  const maxDurationMs = 270000; // 4分30秒（GASの6分制限より手前で安全終了）
+  const dayOfWeek = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'u'); // 1=月..5=金, 6=土, 7=日
+
+  if (dayOfWeek === '6' || dayOfWeek === '7') {
+    Logger.log('週末のため定時自動更新をスキップしました（曜日番号: ' + dayOfWeek + '）');
+    return;
+  }
+
+  const storage = readStorageFromDrive();
+  const codes = Object.keys(storage).sort();
+  if (codes.length === 0) {
+    Logger.log('保存済み銘柄が0件のため定時自動更新を終了しました。');
+    return;
+  }
+
+  let processed = 0;
+  let successCount = 0;
+  let errorCount = 0;
+  const errors = [];
+
+  for (let i = 0; i < codes.length; i += 1) {
+    if (Date.now() - startedAt > maxDurationMs) {
+      Logger.log(
+        '実行時間上限に近づいたため中断しました（処理済: ' +
+          processed +
+          '/' +
+          codes.length +
+          '件）'
+      );
+      break;
+    }
+
+    const code = codes[i];
+    const stock = storage[code];
+    processed += 1;
+
+    try {
+      const result = handleFetchKabutanServer({
+        code: code,
+        name: stock && stock.name ? stock.name : code,
+        sourceUrl: stock && stock.sourceUrl ? stock.sourceUrl : '',
+      });
+      if (result && result.ok) {
+        successCount += 1;
+        Logger.log(
+          '[成功] ' +
+            code +
+            ' ' +
+            result.name +
+            ' (' +
+            result.totalImported +
+            '件 / 新規' +
+            result.addedCount +
+            '件)'
+        );
+      } else {
+        errorCount += 1;
+        const msg = code + ': ' + (result && result.error ? result.error : '取得失敗');
+        Logger.log('[失敗] ' + msg);
+        if (errors.length < 5) {
+          errors.push(msg);
+        }
+      }
+    } catch (err) {
+      errorCount += 1;
+      const errText = err && err.message ? err.message : '不明なエラー';
+      const msg = code + ': ' + errText;
+      Logger.log('[例外] ' + msg);
+      if (errors.length < 5) {
+        errors.push(msg);
+      }
+    }
+
+    if (i < codes.length - 1 && Date.now() - startedAt <= maxDurationMs) {
+      Utilities.sleep(2500);
+    }
+  }
+
+  const summary = {
+    ranAt: new Date().toISOString(),
+    total: codes.length,
+    processed: processed,
+    successCount: successCount,
+    errorCount: errorCount,
+    errors: errors,
+  };
+
+  PropertiesService.getScriptProperties().setProperty(
+    LAST_SCHEDULED_UPDATE_KEY,
+    JSON.stringify(summary)
+  );
+  Logger.log('定時自動更新完了: ' + JSON.stringify(summary));
 }

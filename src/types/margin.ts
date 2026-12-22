@@ -244,3 +244,15 @@ export interface AiAnalysisReport {
   sources: AiSourceLink[];
   searchQueries: string[];
 }
+
+/**
+ * GAS 時間主導型トリガー（定時自動更新）の最終実行サマリー
+ */
+export interface ScheduledUpdateSummary {
+  ranAt: string;
+  total: number;
+  processed: number;
+  successCount: number;
+  errorCount: number;
+  errors?: string[];
+}

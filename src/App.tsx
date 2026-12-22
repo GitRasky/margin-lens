@@ -21,6 +21,7 @@ import type {
   CloudSyncConfig,
   ParsedImportResult,
   PeriodOption,
+  ScheduledUpdateSummary,
   StockSortOption,
   SyncStatus,
   ToastMessage,
@@ -30,7 +31,7 @@ import {
   calculateMarginRecords,
   filterByPeriod,
 } from './utils/calculator';
-import { deleteRemoteStocks, syncWithRemote } from './utils/cloudSync';
+import { deleteRemoteStocks, syncWithRemoteDetailed } from './utils/cloudSync';
 import { downloadCsv } from './utils/csvExport';
 import { generateDiagnosis } from './utils/diagnosis';
 import {
@@ -82,6 +83,8 @@ export function App() {
   );
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [lastScheduledUpdate, setLastScheduledUpdate] =
+    useState<ScheduledUpdateSummary | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
   // 最新状態と排他フラグの Ref（イベントリスナーや非同期同期での参照用）
@@ -148,13 +151,17 @@ export function App() {
 
       try {
         const targetLocal = baseStorage ?? storageRef.current;
-        const remoteMerged = await syncWithRemote(config, targetLocal);
+        const { storage: remoteMerged, lastScheduledUpdate: remoteScheduleInfo } =
+          await syncWithRemoteDetailed(config, targetLocal);
         // 通信中にローカル側へ取り込まれたデータも取りこぼさないよう再マージ
         const finalMerged = mergeAppStorages(storageRef.current, remoteMerged);
         saveStorage(finalMerged);
         storageRef.current = finalMerged;
         storageSnapshotRef.current = JSON.stringify(finalMerged);
         setStorage(finalMerged);
+        if (remoteScheduleInfo) {
+          setLastScheduledUpdate(remoteScheduleInfo);
+        }
         setSyncStatus('synced');
         setLastSyncedAt(new Date().toISOString());
 
@@ -583,6 +590,7 @@ export function App() {
         isOpen={isAutoUpdateOpen}
         stocks={stockList}
         syncConfig={syncConfig}
+        lastScheduledUpdate={lastScheduledUpdate}
         onOpenSyncModal={() => setIsSyncModalOpen(true)}
         onStockUpdated={handleStockAutoUpdated}
         onClose={() => setIsAutoUpdateOpen(false)}
