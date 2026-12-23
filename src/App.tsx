@@ -1,3 +1,4 @@
+import { BarChart3, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiAnalysisModal } from './components/AiAnalysisModal';
 import { AutoUpdateModal } from './components/AutoUpdateModal';
@@ -12,6 +13,7 @@ import { MarginTable } from './components/MarginTable';
 import { PasteImportModal } from './components/PasteImportModal';
 import { PeriodFilter } from './components/PeriodFilter';
 import { SavedStocksBar } from './components/SavedStocksBar';
+import { ScreenerView } from './components/ScreenerView';
 import { SecondaryCharts } from './components/SecondaryCharts';
 import { StockManagerModal } from './components/StockManagerModal';
 import { ToastContainer } from './components/Toast';
@@ -39,6 +41,7 @@ import {
   parseHashImport,
   parseHashSyncConfig,
 } from './utils/parser';
+import { buildScreenerRows } from './utils/screener';
 import { sortStocks } from './utils/stockList';
 import {
   clearSyncConfig,
@@ -68,6 +71,7 @@ export function App() {
     return keys[0] ?? '';
   });
   const [period, setPeriod] = useState<PeriodOption>('30d');
+  const [viewMode, setViewMode] = useState<'detail' | 'screener'>('detail');
   const [sortBy, setSortBy] = useState<StockSortOption>(() => loadSortOption());
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
   const [pasteModalMode, setPasteModalMode] = useState<'current' | 'new'>('current');
@@ -109,6 +113,14 @@ export function App() {
   const handleSelectStock = useCallback((code: string) => {
     setActiveCode(code);
     saveActiveCode(code);
+    setViewMode('detail');
+  }, []);
+
+  const handleSelectStockFromScreener = useCallback((code: string) => {
+    setActiveCode(code);
+    saveActiveCode(code);
+    setViewMode('detail');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const handleChangeSort = useCallback((nextSort: StockSortOption) => {
@@ -198,6 +210,7 @@ export function App() {
       storageSnapshotRef.current = JSON.stringify(nextStorage);
       setStorage(nextStorage);
       setActiveCode(parsed.code);
+      setViewMode('detail');
 
       addToast(
         'success',
@@ -331,6 +344,8 @@ export function App() {
     () => sortStocks(Object.values(storage), sortBy),
     [storage, sortBy]
   );
+
+  const screenerRows = useMemo(() => buildScreenerRows(storage), [storage]);
 
   const activeStock = useMemo(() => {
     if (activeCode && storage[activeCode]) {
@@ -502,38 +517,86 @@ export function App() {
           />
         ) : (
           <>
-            <SavedStocksBar
-              stocks={stockList}
-              activeCode={activeStock.code}
-              sortBy={sortBy}
-              onChangeSort={handleChangeSort}
-              onSelectStock={handleSelectStock}
-              onOpenManager={() => setIsStockManagerOpen(true)}
-              onOpenAutoUpdate={() => setIsAutoUpdateOpen(true)}
-              onAddNewStock={() => openPasteModal('new')}
-            />
+            {/* モード切替セグメントタブ（個別分析 / 全銘柄スクリーナー） */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div
+                role="tablist"
+                aria-label="表示モード切替"
+                className="inline-flex w-full rounded-xl border border-slate-800 bg-slate-900 p-1 shadow-sm sm:w-auto"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'detail'}
+                  onClick={() => setViewMode('detail')}
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold transition sm:flex-initial ${
+                    viewMode === 'detail'
+                      ? 'bg-sky-500/20 text-sky-300 shadow-inner ring-1 ring-sky-500/30'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <BarChart3 className="h-3.5 w-3.5" />
+                  個別分析
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'screener'}
+                  onClick={() => setViewMode('screener')}
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold transition sm:flex-initial ${
+                    viewMode === 'screener'
+                      ? 'bg-sky-500/20 text-sky-300 shadow-inner ring-1 ring-sky-500/30'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  全銘柄スクリーナー（{screenerRows.length}銘柄）
+                </button>
+              </div>
+            </div>
 
-            <PeriodFilter
-              value={period}
-              onChange={setPeriod}
-              totalCount={allCalculatedRecords.length}
-              visibleCount={filteredRecords.length}
-            />
-
-            {kpiSummary && <KpiCards kpi={kpiSummary} />}
-
-            {latestFilteredRecord && (
-              <DiagnosisPanel
-                latestRecord={latestFilteredRecord}
-                onOpenAiAnalysis={() => setIsAiModalOpen(true)}
+            {viewMode === 'screener' ? (
+              <ScreenerView
+                allRows={screenerRows}
+                onSelectStock={handleSelectStockFromScreener}
+                onOpenAutoUpdate={() => setIsAutoUpdateOpen(true)}
               />
+            ) : (
+              <>
+                <SavedStocksBar
+                  stocks={stockList}
+                  activeCode={activeStock.code}
+                  sortBy={sortBy}
+                  onChangeSort={handleChangeSort}
+                  onSelectStock={handleSelectStock}
+                  onOpenManager={() => setIsStockManagerOpen(true)}
+                  onOpenAutoUpdate={() => setIsAutoUpdateOpen(true)}
+                  onAddNewStock={() => openPasteModal('new')}
+                />
+
+                <PeriodFilter
+                  value={period}
+                  onChange={setPeriod}
+                  totalCount={allCalculatedRecords.length}
+                  visibleCount={filteredRecords.length}
+                />
+
+                {kpiSummary && <KpiCards kpi={kpiSummary} />}
+
+                {latestFilteredRecord && (
+                  <DiagnosisPanel
+                    latestRecord={latestFilteredRecord}
+                    onOpenAiAnalysis={() => setIsAiModalOpen(true)}
+                  />
+                )}
+
+                <MainPriceChart records={filteredRecords} />
+
+                <SecondaryCharts records={filteredRecords} />
+
+                <MarginTable records={filteredRecords} />
+              </>
             )}
-
-            <MainPriceChart records={filteredRecords} />
-
-            <SecondaryCharts records={filteredRecords} />
-
-            <MarginTable records={filteredRecords} />
           </>
         )}
       </main>

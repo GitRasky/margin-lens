@@ -256,3 +256,132 @@ export interface ScheduledUpdateSummary {
   errorCount: number;
   errors?: string[];
 }
+
+/**
+ * 終値と平均建値の比較条件
+ */
+export type PriceVsAvgCondition =
+  | 'any'
+  | 'close_above'
+  | 'close_below'
+  | 'near_3pct'
+  | 'near_5pct';
+
+/**
+ * 含み損益率の符号条件
+ */
+export type PnlSignCondition = 'any' | 'positive' | 'negative';
+
+/**
+ * 増減トレンド条件
+ */
+export type TrendCondition = 'any' | 'up' | 'down';
+
+/**
+ * 反転・節目シグナル条件
+ */
+export type SignalCondition =
+  | 'any'
+  | 'crossedAboveBuyAvg'
+  | 'crossedAboveSellAvg'
+  | 'ratioDroppedBelow1'
+  | 'sellTurnedLoss';
+
+/**
+ * スクリーナー一覧テーブルのソートキー
+ */
+export type ScreenerSortKey =
+  | 'code'
+  | 'name'
+  | 'close'
+  | 'ratio'
+  | 'buyPnL'
+  | 'sellPnL'
+  | 'ratioDiff5d'
+  | 'buySharesChangePct5d'
+  | 'sellSharesChangePct5d'
+  | 'latestDate';
+
+/**
+ * 直近営業日で点灯した反転・節目シグナル
+ */
+export interface ScreenerSignals {
+  /** 終値が買残平均建値を下から上へ突破 */
+  crossedAboveBuyAvg: boolean;
+  /** 終値が売残平均建値を下から上へ突破 */
+  crossedAboveSellAvg: boolean;
+  /** 信用倍率が1.0倍割れへ低下 */
+  ratioDroppedBelow1: boolean;
+  /** 売方が含み益から含み損へ転落 */
+  sellTurnedLoss: boolean;
+}
+
+/**
+ * 全銘柄スクリーナー用の1銘柄サマリー行
+ */
+export interface ScreenerRow {
+  code: string;
+  name: string;
+  recordCount: number;
+  latestDate: string;
+  close: number;
+  ratio: number;
+  buyShares: number;
+  sellShares: number;
+  buyAvg: number | null;
+  sellAvg: number | null;
+  buyPnL: number | null;
+  sellPnL: number | null;
+  /** 終値が買残平均建値に対して何%上/下か（+は終値が上） */
+  closeVsBuyAvgPct: number | null;
+  /** 終値が売残平均建値に対して何%上/下か（+は終値が上） */
+  closeVsSellAvgPct: number | null;
+  deltaBuyShares1d: number | null;
+  deltaSellShares1d: number | null;
+  ratioDiff1d: number | null;
+  buySharesChangePct1d: number | null;
+  sellSharesChangePct1d: number | null;
+  closeChangePct1d: number | null;
+  ratioDiff5d: number | null;
+  buySharesChangePct5d: number | null;
+  sellSharesChangePct5d: number | null;
+  closeChangePct5d: number | null;
+  buyFlow: PositionFlowInfo | null;
+  sellFlow: PositionFlowInfo | null;
+  signals: ScreenerSignals;
+  diagnosis: DiagnosisResult;
+}
+
+/**
+ * スクリーナーの絞り込み条件（AND結合）
+ */
+export interface ScreenerFilter {
+  query: string;
+  ratioMin: string;
+  ratioMax: string;
+  closeVsBuyAvg: PriceVsAvgCondition;
+  closeVsSellAvg: PriceVsAvgCondition;
+  buyPnlSign: PnlSignCondition;
+  buyPnlMin: string;
+  buyPnlMax: string;
+  sellPnlSign: PnlSignCondition;
+  sellPnlMin: string;
+  sellPnlMax: string;
+  trendPeriod: '1d' | '5d';
+  buySharesTrend: TrendCondition;
+  sellSharesTrend: TrendCondition;
+  ratioTrend: TrendCondition;
+  buyFlowLabel: string;
+  sellFlowLabel: string;
+  signal: SignalCondition;
+}
+
+/**
+ * ユーザーが保存したカスタムスクリーニング条件
+ */
+export interface SavedScreenerPreset {
+  id: string;
+  name: string;
+  filter: ScreenerFilter;
+  createdAt: string;
+}
