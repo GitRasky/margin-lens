@@ -86,11 +86,11 @@ export function Header({
             </div>
 
             {activeStock && (
-              <div className="flex flex-wrap items-center gap-2 border-l border-slate-800 pl-4">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 border-l border-slate-800 pl-4">
                 <span className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-xs font-semibold text-sky-300 tabular-nums">
                   {activeStock.code}
                 </span>
-                <span className="text-sm font-semibold text-slate-100">{activeStock.name}</span>
+                <span className="min-w-0 truncate text-sm font-semibold text-slate-100">{activeStock.name}</span>
                 {activeDateRange && (
                   <span className="text-xs text-slate-400 tabular-nums">
                     ({activeDateRange.count}件 / {activeDateRange.start} 〜 {activeDateRange.end})
@@ -103,7 +103,7 @@ export function Header({
           {/* 右側：銘柄切替・削除・貼り付け・CSV出力・ブックマークレット・ドライブ同期 */}
           <div className="flex flex-wrap items-center gap-2">
             {stocks.length > 0 && activeStock && (
-              <div className="flex items-center gap-1.5">
+              <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
                 <label htmlFor="stock-selector" className="sr-only">
                   保存済み銘柄を選択
                 </label>
@@ -111,7 +111,7 @@ export function Header({
                   id="stock-selector"
                   value={activeStock.code}
                   onChange={(e) => onSelectStock(e.target.value)}
-                  className="h-9 rounded-lg border border-slate-700 bg-slate-900 px-3 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+                  className="h-9 max-w-full min-w-0 flex-1 truncate rounded-lg border border-slate-700 bg-slate-900 px-3 text-sm text-slate-100 focus:border-sky-500 focus:outline-none sm:w-auto sm:max-w-[260px]"
                 >
                   {stocks.map((s) => (
                     <option key={s.code} value={s.code}>

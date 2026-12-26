@@ -10,7 +10,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ScreenerRow, StockStore } from '../types/margin';
 import { formatPercent, formatRatio, formatYen } from '../utils/format';
-import { getStockPosition } from '../utils/navigation';
+import { getStockPosition, scrollChildIntoContainer } from '../utils/navigation';
 import { filterStocksByQuery, getLatestRecord } from '../utils/stockList';
 
 interface FloatingStockBarProps {
@@ -50,6 +50,7 @@ export function FloatingStockBar({
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   const [query, setQuery] = useState('');
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
   const activeItemRef = useRef<HTMLButtonElement | null>(null);
 
   const { index, total } = useMemo(
@@ -68,9 +69,14 @@ export function FloatingStockBar({
       setQuery('');
       return;
     }
-    // ピッカー表示時に検索欄をフォーカスせず（スマホのキーボード暴発防止）、現在選択中の行を見える位置へ調整
+    // ページ全体を動かさず、ピッカーリスト内でのみ現在選択中の行を見える位置へ調整
     const timer = window.setTimeout(() => {
-      activeItemRef.current?.scrollIntoView({ block: 'nearest' });
+      scrollChildIntoContainer(
+        listContainerRef.current,
+        activeItemRef.current,
+        'y',
+        'auto'
+      );
     }, 0);
     return () => window.clearTimeout(timer);
   }, [isPickerOpen]);
@@ -111,7 +117,7 @@ export function FloatingStockBar({
     <div
       ref={containerRef}
       aria-label="銘柄巡回バー"
-      className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-xl -translate-x-1/2"
+      className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl sm:inset-x-3"
     >
       {/* 上方向クイック選択ピッカー */}
       {isPickerOpen && (
@@ -149,7 +155,7 @@ export function FloatingStockBar({
             </button>
           </div>
 
-          <div className="max-h-64 overflow-y-auto p-1.5">
+          <div ref={listContainerRef} className="max-h-64 overflow-y-auto p-1.5">
             {filteredStocks.length === 0 ? (
               <p className="px-3 py-4 text-center text-xs text-slate-400">
                 「{query}」に一致する銘柄がありません
@@ -214,47 +220,50 @@ export function FloatingStockBar({
       )}
 
       {/* メインのフローティングバー */}
-      <div className="overflow-hidden rounded-2xl border border-slate-700/90 bg-slate-900/95 shadow-2xl shadow-slate-950/80 backdrop-blur-md">
+      <div className="w-full overflow-hidden rounded-2xl border border-slate-700/90 bg-slate-900/95 shadow-2xl shadow-slate-950/80 backdrop-blur-md">
         {/* スクリーナー連動ストリップ */}
         {isScreenerMode && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/25 bg-sky-500/10 px-3 py-1.5 text-[11px]">
-            <div className="flex min-w-0 items-center gap-1.5 font-semibold text-sky-200">
+          <div className="flex w-full min-w-0 items-center justify-between gap-2 border-b border-sky-500/25 bg-sky-500/10 px-2.5 py-1.5 text-[11px]">
+            <div className="flex min-w-0 flex-1 items-center gap-1 font-semibold text-sky-200">
               <Filter className="h-3 w-3 shrink-0 text-sky-400" />
               <span className="truncate">
-                スクリーナー連動: {patrolLabel}（{index}/{total}）
+                <span className="hidden sm:inline">スクリーナー連動: </span>
+                {patrolLabel}（{index}/{total}）
               </span>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 onClick={onReturnToScreener}
-                className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-slate-950/60 px-2 py-0.5 font-semibold text-sky-200 transition hover:bg-sky-500/20"
+                className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-slate-950/60 px-2 py-0.5 font-semibold whitespace-nowrap text-sky-200 transition hover:bg-sky-500/20"
               >
                 <SlidersHorizontal className="h-3 w-3" />
-                スクリーナーへ
+                <span className="sm:hidden">一覧</span>
+                <span className="hidden sm:inline">スクリーナーへ</span>
               </button>
               <button
                 type="button"
                 onClick={onClearScreenerPatrol}
-                className="inline-flex items-center gap-0.5 rounded-md border border-slate-700 bg-slate-950/60 px-1.5 py-0.5 font-semibold text-slate-300 transition hover:border-slate-600 hover:text-slate-100"
+                className="inline-flex items-center gap-0.5 rounded-md border border-slate-700 bg-slate-950/60 px-1.5 py-0.5 font-semibold whitespace-nowrap text-slate-300 transition hover:border-slate-600 hover:text-slate-100"
                 title="全銘柄巡回に戻す"
               >
                 <X className="h-3 w-3" />
-                全銘柄に戻す
+                <span className="sm:hidden">解除</span>
+                <span className="hidden sm:inline">全銘柄に戻す</span>
               </button>
             </div>
           </div>
         )}
 
         {/* 前へ・中央ピッカー・次へ */}
-        <div className="flex items-center gap-1.5 p-1.5">
+        <div className="flex w-full min-w-0 items-center gap-1 p-1.5 sm:gap-1.5">
           <button
             type="button"
             onClick={onPrev}
             disabled={!canStep}
             aria-label="前の銘柄へ"
             title="前の銘柄へ（PC: ←キー）"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-950 text-slate-200 transition hover:border-sky-500/60 hover:bg-slate-800 hover:text-sky-300 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-950 text-slate-200 transition hover:border-sky-500/60 hover:bg-slate-800 hover:text-sky-300 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 sm:h-11 sm:w-11"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -264,18 +273,18 @@ export function FloatingStockBar({
             onClick={() => setIsPickerOpen((prev) => !prev)}
             aria-expanded={isPickerOpen}
             aria-label="銘柄リストを開いて選択"
-            className="flex min-w-0 flex-1 flex-col justify-center rounded-xl border border-transparent px-2.5 py-1 text-left transition hover:border-slate-700 hover:bg-slate-800/70"
+            className="flex min-w-0 flex-1 flex-col items-stretch justify-center overflow-hidden rounded-xl border border-transparent px-2 py-1 text-left transition hover:border-slate-700 hover:bg-slate-800/70"
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex w-full min-w-0 items-center justify-between gap-1.5 overflow-hidden">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
                 <span className="shrink-0 font-mono text-xs font-bold text-sky-400 tabular-nums">
                   {activeStock.code}
                 </span>
-                <span className="truncate text-xs font-bold text-slate-100 sm:text-sm">
+                <span className="min-w-0 truncate text-xs font-bold text-slate-100 sm:text-sm">
                   {activeStock.name}
                 </span>
               </div>
-              <div className="flex shrink-0 items-center gap-1 text-[11px] font-semibold text-slate-400 tabular-nums">
+              <div className="flex shrink-0 items-center gap-0.5 text-[11px] font-semibold text-slate-400 tabular-nums">
                 <span>
                   {index}/{total}
                 </span>
@@ -287,24 +296,24 @@ export function FloatingStockBar({
               </div>
             </div>
 
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] leading-tight text-slate-400 tabular-nums sm:text-[11px]">
+            <div className="mt-0.5 flex w-full min-w-0 items-center gap-x-2 overflow-hidden text-[10px] leading-tight whitespace-nowrap text-slate-400 tabular-nums sm:text-[11px]">
               {activeRow ? (
                 <>
-                  <span className="font-semibold text-amber-300">
-                    {formatYen(activeRow.close, 1)}
+                  <span className="shrink-0 font-semibold text-amber-300">
+                    {formatYen(activeRow.close, 0)}
                   </span>
-                  <span className="font-semibold text-purple-300">
+                  <span className="shrink-0 font-semibold text-purple-300">
                     {formatRatio(activeRow.ratio)}
                   </span>
-                  <span className={pnlTextColor(activeRow.buyPnL)}>
+                  <span className={`shrink-0 ${pnlTextColor(activeRow.buyPnL)}`}>
                     買{formatPercent(activeRow.buyPnL, 1)}
                   </span>
-                  <span className={pnlTextColor(activeRow.sellPnL)}>
+                  <span className={`shrink-0 ${pnlTextColor(activeRow.sellPnL)}`}>
                     売{formatPercent(activeRow.sellPnL, 1)}
                   </span>
                 </>
               ) : (
-                <span>タップして銘柄を選択</span>
+                <span className="truncate">タップして銘柄を選択</span>
               )}
             </div>
           </button>
@@ -315,7 +324,7 @@ export function FloatingStockBar({
             disabled={!canStep}
             aria-label="次の銘柄へ"
             title="次の銘柄へ（PC: →キー）"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-950 text-slate-200 transition hover:border-sky-500/60 hover:bg-slate-800 hover:text-sky-300 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-950 text-slate-200 transition hover:border-sky-500/60 hover:bg-slate-800 hover:text-sky-300 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 sm:h-11 sm:w-11"
           >
             <ChevronRight className="h-5 w-5" />
           </button>

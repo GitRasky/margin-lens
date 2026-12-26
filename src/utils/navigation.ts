@@ -109,3 +109,54 @@ export function getStockPosition(
     total,
   };
 }
+
+/**
+ * ページ全体（window）を一切動かさず、指定スクロールコンテナ内でのみ子要素が可視範囲に入るよう調整する。
+ * Element.scrollIntoView() は祖先ウィンドウまでスクロールしてしまうため使用しない。
+ */
+export function scrollChildIntoContainer(
+  container: HTMLElement | null,
+  child: HTMLElement | null,
+  axis: 'x' | 'y',
+  behavior: ScrollBehavior = 'smooth'
+): void {
+  if (!container || !child) {
+    return;
+  }
+
+  const containerRect = container.getBoundingClientRect();
+  const childRect = child.getBoundingClientRect();
+
+  if (axis === 'x') {
+    let targetLeft = container.scrollLeft;
+    if (childRect.left < containerRect.left) {
+      targetLeft += childRect.left - containerRect.left;
+    } else if (childRect.right > containerRect.right) {
+      targetLeft += childRect.right - containerRect.right;
+    } else {
+      return;
+    }
+    const clampedLeft = Math.max(0, targetLeft);
+    if (typeof container.scrollTo === 'function') {
+      container.scrollTo({ left: clampedLeft, behavior });
+    } else {
+      container.scrollLeft = clampedLeft;
+    }
+    return;
+  }
+
+  let targetTop = container.scrollTop;
+  if (childRect.top < containerRect.top) {
+    targetTop += childRect.top - containerRect.top;
+  } else if (childRect.bottom > containerRect.bottom) {
+    targetTop += childRect.bottom - containerRect.bottom;
+  } else {
+    return;
+  }
+  const clampedTop = Math.max(0, targetTop);
+  if (typeof container.scrollTo === 'function') {
+    container.scrollTo({ top: clampedTop, behavior });
+  } else {
+    container.scrollTop = clampedTop;
+  }
+}

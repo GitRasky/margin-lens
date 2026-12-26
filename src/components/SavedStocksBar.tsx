@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { StockSortOption, StockStore } from '../types/margin';
 import { getKabutanUrl } from '../utils/cloudSync';
 import { formatRatio } from '../utils/format';
+import { scrollChildIntoContainer } from '../utils/navigation';
 import { filterStocksByQuery, getLatestRecord } from '../utils/stockList';
 
 interface SavedStocksBarProps {
@@ -48,6 +49,7 @@ export function SavedStocksBar({
   const [isSuggestOpen, setIsSuggestOpen] = useState(false);
   const [highlightedIdx, setHighlightedIdx] = useState(0);
   const [showPatrolLinks, setShowPatrolLinks] = useState(false);
+  const pillsContainerRef = useRef<HTMLDivElement | null>(null);
   const activePillRef = useRef<HTMLButtonElement | null>(null);
 
   const suggestions = useMemo(() => {
@@ -59,13 +61,14 @@ export function SavedStocksBar({
     setHighlightedIdx(0);
   }, [searchQuery]);
 
-  // 選択中銘柄のピルが横スクロール領域内に見えるよう自動調整
+  // ページ全体を動かさず、横スクロールピル領域内でのみ選択中銘柄を見える位置へ調整
   useEffect(() => {
-    activePillRef.current?.scrollIntoView({
-      behavior: 'smooth',
-      inline: 'nearest',
-      block: 'nearest',
-    });
+    scrollChildIntoContainer(
+      pillsContainerRef.current,
+      activePillRef.current,
+      'x',
+      'smooth'
+    );
   }, [activeCode]);
 
   if (stocks.length === 0) {
@@ -119,7 +122,7 @@ export function SavedStocksBar({
           </div>
 
           {/* 検索＆サジェストコンボボックス */}
-          <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+          <div className="relative w-full min-w-0 flex-1 sm:min-w-[200px] sm:max-w-xs">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -273,7 +276,10 @@ export function SavedStocksBar({
       </div>
 
       {/* 下段：1行横スクロールのコンパクトピル一覧 */}
-      <div className="mt-2.5 flex gap-2 overflow-x-auto pb-1">
+      <div
+        ref={pillsContainerRef}
+        className="mt-2.5 flex gap-2 overflow-x-auto pb-1"
+      >
         {stocks.map((stock) => {
           const isActive = stock.code === activeCode;
           const recordCount = Object.keys(stock.records).length;

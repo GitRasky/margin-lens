@@ -10,6 +10,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ScreenerRow, StockSortOption, StockStore } from '../types/margin';
 import { formatPercent, formatRatio, formatYen } from '../utils/format';
+import { scrollChildIntoContainer } from '../utils/navigation';
 import { filterStocksByQuery, getLatestRecord } from '../utils/stockList';
 
 interface StockSidebarProps {
@@ -60,6 +61,7 @@ export function StockSidebar({
   onCollapse,
 }: StockSidebarProps) {
   const [query, setQuery] = useState('');
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
   const activeItemRef = useRef<HTMLButtonElement | null>(null);
 
   const visibleStocks = useMemo(
@@ -68,10 +70,12 @@ export function StockSidebar({
   );
 
   useEffect(() => {
-    activeItemRef.current?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'nearest',
-    });
+    scrollChildIntoContainer(
+      listContainerRef.current,
+      activeItemRef.current,
+      'y',
+      'smooth'
+    );
   }, [activeCode]);
 
   return (
@@ -164,7 +168,7 @@ export function StockSidebar({
       </div>
 
       {/* 銘柄リスト */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+      <div ref={listContainerRef} className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {visibleStocks.length === 0 ? (
           <p className="px-3 py-6 text-center text-xs text-slate-500">
             一致する銘柄がありません

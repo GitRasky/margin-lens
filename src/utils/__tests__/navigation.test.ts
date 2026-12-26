@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { StockStore } from '../../types/margin';
 import {
   getAdjacentStockCode,
   getStockPosition,
   resolveNavigationStocks,
+  scrollChildIntoContainer,
 } from '../navigation';
 
 function makeStock(code: string, name: string): StockStore {
@@ -78,6 +79,45 @@ describe('navigation utils', () => {
       expect(getStockPosition(allStocks, '4004')).toEqual({ index: 4, total: 4 });
       expect(getStockPosition(allStocks, '9999')).toEqual({ index: 0, total: 4 });
       expect(getStockPosition([], '1001')).toEqual({ index: 0, total: 0 });
+    });
+  });
+
+  describe('scrollChildIntoContainer', () => {
+    function mockElement(
+      rect: { left: number; right: number; top: number; bottom: number },
+      scrollLeft = 0,
+      scrollTop = 0
+    ) {
+      const scrollTo = vi.fn();
+      const el = {
+        scrollLeft,
+        scrollTop,
+        getBoundingClientRect: () => rect,
+        scrollTo,
+      } as unknown as HTMLElement;
+      return { el, scrollTo };
+    }
+
+    it('横方向で右にはみ出した場合、container のみスクロールする', () => {
+      const container = mockElement({ left: 100, right: 300, top: 0, bottom: 50 }, 20, 0);
+      const child = mockElement({ left: 260, right: 360, top: 0, bottom: 40 });
+      scrollChildIntoContainer(container.el, child.el, 'x', 'smooth');
+      expect(container.scrollTo).toHaveBeenCalledWith({ left: 80, behavior: 'smooth' });
+    });
+
+    it('縦方向で上にはみ出した場合、container のみスクロールする', () => {
+      const container = mockElement({ left: 0, right: 200, top: 100, bottom: 400 }, 0, 150);
+      const child = mockElement({ left: 0, right: 200, top: 60, bottom: 110 });
+      scrollChildIntoContainer(container.el, child.el, 'y', 'auto');
+      expect(container.scrollTo).toHaveBeenCalledWith({ top: 110, behavior: 'auto' });
+    });
+
+    it('可視範囲内に収まっている場合はスクロールしない', () => {
+      const container = mockElement({ left: 0, right: 300, top: 0, bottom: 400 }, 50, 50);
+      const child = mockElement({ left: 40, right: 200, top: 20, bottom: 100 });
+      scrollChildIntoContainer(container.el, child.el, 'x');
+      scrollChildIntoContainer(container.el, child.el, 'y');
+      expect(container.scrollTo).not.toHaveBeenCalled();
     });
   });
 });
