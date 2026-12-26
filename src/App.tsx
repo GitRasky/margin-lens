@@ -1,11 +1,19 @@
-import { BarChart3, SlidersHorizontal } from 'lucide-react';
+import {
+  BarChart3,
+  Minimize2,
+  Maximize2,
+  PanelLeftOpen,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiAnalysisModal } from './components/AiAnalysisModal';
 import { AutoUpdateModal } from './components/AutoUpdateModal';
 import { BookmarkletModal } from './components/BookmarkletModal';
 import { CloudSyncModal } from './components/CloudSyncModal';
+import { CompactSummaryStrip } from './components/CompactSummaryStrip';
 import { DiagnosisPanel } from './components/DiagnosisPanel';
 import { EmptyState } from './components/EmptyState';
+import { FloatingStockBar } from './components/FloatingStockBar';
 import { Header } from './components/Header';
 import { KpiCards } from './components/KpiCards';
 import { MainPriceChart } from './components/MainPriceChart';
@@ -16,6 +24,7 @@ import { SavedStocksBar } from './components/SavedStocksBar';
 import { ScreenerView } from './components/ScreenerView';
 import { SecondaryCharts } from './components/SecondaryCharts';
 import { StockManagerModal } from './components/StockManagerModal';
+import { StockSidebar } from './components/StockSidebar';
 import { ToastContainer } from './components/Toast';
 import { createSampleSoftBankImport } from './data/sampleData';
 import type {
@@ -24,6 +33,8 @@ import type {
   ParsedImportResult,
   PeriodOption,
   ScheduledUpdateSummary,
+  ScreenerFilter,
+  ScreenerSortKey,
   StockSortOption,
   SyncStatus,
   ToastMessage,
@@ -37,21 +48,33 @@ import { deleteRemoteStocks, syncWithRemoteDetailed } from './utils/cloudSync';
 import { downloadCsv } from './utils/csvExport';
 import { generateDiagnosis } from './utils/diagnosis';
 import {
+  getAdjacentStockCode,
+  resolveNavigationStocks,
+  type ScreenerPatrolContext,
+} from './utils/navigation';
+import {
   MarginParseError,
   parseHashImport,
   parseHashSyncConfig,
 } from './utils/parser';
-import { buildScreenerRows } from './utils/screener';
+import {
+  buildScreenerRows,
+  createDefaultScreenerFilter,
+} from './utils/screener';
 import { sortStocks } from './utils/stockList';
 import {
   clearSyncConfig,
   deleteStocks,
   loadActiveCode,
+  loadChartFocusMode,
+  loadPcSidebarOpen,
   loadSortOption,
   loadStorage,
   loadSyncConfig,
   mergeAppStorages,
   saveActiveCode,
+  saveChartFocusMode,
+  savePcSidebarOpen,
   saveSortOption,
   saveStorage,
   saveSyncConfig,
@@ -73,6 +96,23 @@ export function App() {
   const [period, setPeriod] = useState<PeriodOption>('30d');
   const [viewMode, setViewMode] = useState<'detail' | 'screener'>('detail');
   const [sortBy, setSortBy] = useState<StockSortOption>(() => loadSortOption());
+  const [chartFocusMode, setChartFocusMode] = useState<boolean>(() =>
+    loadChartFocusMode()
+  );
+  const [isPcSidebarOpen, setIsPcSidebarOpen] = useState<boolean>(() =>
+    loadPcSidebarOpen()
+  );
+  const [screenerPatrol, setScreenerPatrol] =
+    useState<ScreenerPatrolContext | null>(null);
+  const [screenerFilter, setScreenerFilter] = useState<ScreenerFilter>(() =>
+    createDefaultScreenerFilter()
+  );
+  const [activeScreenerPresetId, setActiveScreenerPresetId] = useState<
+    string | null
+  >(null);
+  const [screenerSortKey, setScreenerSortKey] =
+    useState<ScreenerSortKey>('ratio');
+  const [screenerSortDir, setScreenerSortDir] = useState<'asc' | 'desc'>('asc');
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
   const [pasteModalMode, setPasteModalMode] = useState<'current' | 'new'>('current');
   const [isBookmarkletModalOpen, setIsBookmarkletModalOpen] = useState(false);
@@ -116,11 +156,48 @@ export function App() {
     setViewMode('detail');
   }, []);
 
-  const handleSelectStockFromScreener = useCallback((code: string) => {
+  /**
+   * 巡回バー・PCサイドバーからの銘柄切替（グラフのスクロール位置を保持）
+   */
+  const handlePatrolSelectStock = useCallback((code: string) => {
     setActiveCode(code);
     saveActiveCode(code);
-    setViewMode('detail');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleSelectStockFromScreener = useCallback(
+    (code: string, patrolContext?: ScreenerPatrolContext | null) => {
+      setScreenerPatrol(patrolContext ?? null);
+      setActiveCode(code);
+      saveActiveCode(code);
+      setViewMode('detail');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    []
+  );
+
+  const handleToggleChartFocusMode = useCallback(() => {
+    setChartFocusMode((prev) => {
+      const next = !prev;
+      saveChartFocusMode(next);
+      return next;
+    });
+  }, []);
+
+  const handleSetChartFocusMode = useCallback((enabled: boolean) => {
+    setChartFocusMode(enabled);
+    saveChartFocusMode(enabled);
+  }, []);
+
+  const handleTogglePcSidebar = useCallback(() => {
+    setIsPcSidebarOpen((prev) => {
+      const next = !prev;
+      savePcSidebarOpen(next);
+      return next;
+    });
+  }, []);
+
+  const handleClearScreenerPatrol = useCallback(() => {
+    setScreenerPatrol(null);
   }, []);
 
   const handleChangeSort = useCallback((nextSort: StockSortOption) => {
@@ -347,12 +424,76 @@ export function App() {
 
   const screenerRows = useMemo(() => buildScreenerRows(storage), [storage]);
 
+  const screenerRowMap = useMemo(
+    () => new Map(screenerRows.map((row) => [row.code, row])),
+    [screenerRows]
+  );
+
+  const navList = useMemo(
+    () => resolveNavigationStocks(stockList, screenerPatrol),
+    [stockList, screenerPatrol]
+  );
+
   const activeStock = useMemo(() => {
     if (activeCode && storage[activeCode]) {
       return storage[activeCode];
     }
     return stockList[0] ?? null;
   }, [activeCode, storage, stockList]);
+
+  const handleSelectAdjacent = useCallback(
+    (direction: 'prev' | 'next') => {
+      const nextCode = getAdjacentStockCode(
+        navList.stocks,
+        activeStock?.code ?? '',
+        direction
+      );
+      if (nextCode) {
+        handlePatrolSelectStock(nextCode);
+      }
+    },
+    [navList.stocks, activeStock?.code, handlePatrolSelectStock]
+  );
+
+  const isAnyModalOpen =
+    isPasteModalOpen ||
+    isBookmarkletModalOpen ||
+    isSyncModalOpen ||
+    isStockManagerOpen ||
+    isAiModalOpen ||
+    isAutoUpdateOpen;
+
+  // PC向けキーボードショートカット（← / → で銘柄巡回）
+  useEffect(() => {
+    if (viewMode !== 'detail' || isAnyModalOpen || navList.stocks.length <= 1) {
+      return;
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleSelectAdjacent('prev');
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleSelectAdjacent('next');
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [viewMode, isAnyModalOpen, navList.stocks.length, handleSelectAdjacent]);
 
   const allCalculatedRecords = useMemo(() => {
     if (!activeStock) return [];
@@ -509,7 +650,15 @@ export function App() {
         onExportCsv={handleExportCsv}
       />
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+      <main
+        className={`mx-auto space-y-6 px-4 py-6 sm:px-6 ${
+          viewMode === 'detail' && activeStock && allCalculatedRecords.length > 0
+            ? isPcSidebarOpen
+              ? 'max-w-[1440px] pb-28'
+              : 'max-w-7xl pb-28'
+            : 'max-w-7xl'
+        }`}
+      >
         {!activeStock || allCalculatedRecords.length === 0 ? (
           <EmptyState
             onOpenPasteModal={() => openPasteModal('new')}
@@ -517,8 +666,8 @@ export function App() {
           />
         ) : (
           <>
-            {/* モード切替セグメントタブ（個別分析 / 全銘柄スクリーナー） */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* モード切替セグメントタブ（個別分析 / 全銘柄スクリーナー）＋表示オプション */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div
                 role="tablist"
                 aria-label="表示モード切替"
@@ -553,53 +702,143 @@ export function App() {
                   全銘柄スクリーナー（{screenerRows.length}銘柄）
                 </button>
               </div>
+
+              {viewMode === 'detail' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleToggleChartFocusMode}
+                    aria-pressed={chartFocusMode}
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+                      chartFocusMode
+                        ? 'border-sky-500/60 bg-sky-500/20 text-sky-200'
+                        : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700 hover:text-slate-100'
+                    }`}
+                  >
+                    {chartFocusMode ? (
+                      <Maximize2 className="h-3.5 w-3.5 text-sky-400" />
+                    ) : (
+                      <Minimize2 className="h-3.5 w-3.5 text-slate-400" />
+                    )}
+                    グラフ優先モード：{chartFocusMode ? 'ON' : 'OFF'}
+                  </button>
+
+                  {!isPcSidebarOpen && (
+                    <button
+                      type="button"
+                      onClick={handleTogglePcSidebar}
+                      className="hidden h-9 items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-slate-300 transition hover:border-slate-700 hover:text-slate-100 lg:inline-flex"
+                    >
+                      <PanelLeftOpen className="h-3.5 w-3.5 text-sky-400" />
+                      銘柄サイドバーを開く
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {viewMode === 'screener' ? (
               <ScreenerView
                 allRows={screenerRows}
+                filter={screenerFilter}
+                onChangeFilter={setScreenerFilter}
+                activePresetId={activeScreenerPresetId}
+                onChangeActivePresetId={setActiveScreenerPresetId}
+                sortKey={screenerSortKey}
+                onChangeSortKey={setScreenerSortKey}
+                sortDir={screenerSortDir}
+                onChangeSortDir={setScreenerSortDir}
                 onSelectStock={handleSelectStockFromScreener}
                 onOpenAutoUpdate={() => setIsAutoUpdateOpen(true)}
               />
             ) : (
-              <>
-                <SavedStocksBar
-                  stocks={stockList}
-                  activeCode={activeStock.code}
-                  sortBy={sortBy}
-                  onChangeSort={handleChangeSort}
-                  onSelectStock={handleSelectStock}
-                  onOpenManager={() => setIsStockManagerOpen(true)}
-                  onOpenAutoUpdate={() => setIsAutoUpdateOpen(true)}
-                  onAddNewStock={() => openPasteModal('new')}
-                />
-
-                <PeriodFilter
-                  value={period}
-                  onChange={setPeriod}
-                  totalCount={allCalculatedRecords.length}
-                  visibleCount={filteredRecords.length}
-                />
-
-                {kpiSummary && <KpiCards kpi={kpiSummary} />}
-
-                {latestFilteredRecord && (
-                  <DiagnosisPanel
-                    latestRecord={latestFilteredRecord}
-                    onOpenAiAnalysis={() => setIsAiModalOpen(true)}
+              <div className="flex items-start gap-5">
+                {isPcSidebarOpen && (
+                  <StockSidebar
+                    stocks={navList.stocks}
+                    activeCode={activeStock.code}
+                    screenerRowMap={screenerRowMap}
+                    sortBy={sortBy}
+                    isScreenerMode={navList.isScreenerMode}
+                    patrolLabel={navList.label}
+                    onChangeSort={handleChangeSort}
+                    onSelectStock={handlePatrolSelectStock}
+                    onClearScreenerPatrol={handleClearScreenerPatrol}
+                    onOpenManager={() => setIsStockManagerOpen(true)}
+                    onOpenAutoUpdate={() => setIsAutoUpdateOpen(true)}
+                    onCollapse={handleTogglePcSidebar}
                   />
                 )}
 
-                <MainPriceChart records={filteredRecords} />
+                <div className="min-w-0 flex-1 space-y-6">
+                  {chartFocusMode ? (
+                    <CompactSummaryStrip
+                      stock={activeStock}
+                      kpi={kpiSummary}
+                      diagnosis={latestDiagnosis}
+                      onExpandDetails={() => handleSetChartFocusMode(false)}
+                      onOpenAiAnalysis={() => setIsAiModalOpen(true)}
+                      onOpenAutoUpdate={() => setIsAutoUpdateOpen(true)}
+                    />
+                  ) : (
+                    <SavedStocksBar
+                      stocks={stockList}
+                      activeCode={activeStock.code}
+                      sortBy={sortBy}
+                      onChangeSort={handleChangeSort}
+                      onSelectStock={handleSelectStock}
+                      onOpenManager={() => setIsStockManagerOpen(true)}
+                      onOpenAutoUpdate={() => setIsAutoUpdateOpen(true)}
+                      onAddNewStock={() => openPasteModal('new')}
+                    />
+                  )}
 
-                <SecondaryCharts records={filteredRecords} />
+                  <PeriodFilter
+                    value={period}
+                    onChange={setPeriod}
+                    totalCount={allCalculatedRecords.length}
+                    visibleCount={filteredRecords.length}
+                  />
 
-                <MarginTable records={filteredRecords} />
-              </>
+                  {!chartFocusMode && (
+                    <>
+                      {kpiSummary && <KpiCards kpi={kpiSummary} />}
+
+                      {latestFilteredRecord && (
+                        <DiagnosisPanel
+                          latestRecord={latestFilteredRecord}
+                          onOpenAiAnalysis={() => setIsAiModalOpen(true)}
+                        />
+                      )}
+                    </>
+                  )}
+
+                  <MainPriceChart records={filteredRecords} />
+
+                  <SecondaryCharts records={filteredRecords} />
+
+                  <MarginTable records={filteredRecords} />
+                </div>
+              </div>
             )}
           </>
         )}
       </main>
+
+      {viewMode === 'detail' && activeStock && allCalculatedRecords.length > 0 && (
+        <FloatingStockBar
+          stocks={navList.stocks}
+          activeStock={activeStock}
+          screenerRowMap={screenerRowMap}
+          isScreenerMode={navList.isScreenerMode}
+          patrolLabel={navList.label}
+          onSelectStock={handlePatrolSelectStock}
+          onPrev={() => handleSelectAdjacent('prev')}
+          onNext={() => handleSelectAdjacent('next')}
+          onClearScreenerPatrol={handleClearScreenerPatrol}
+          onReturnToScreener={() => setViewMode('screener')}
+        />
+      )}
 
       <PasteImportModal
         isOpen={isPasteModalOpen}
@@ -659,7 +898,13 @@ export function App() {
         onClose={() => setIsAutoUpdateOpen(false)}
       />
 
-      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={dismissToast}
+        offsetBottom={
+          viewMode === 'detail' && Boolean(activeStock) && allCalculatedRecords.length > 0
+        }
+      />
     </div>
   );
 }

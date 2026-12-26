@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Download,
   Filter,
+  Play,
   RefreshCw,
   RotateCcw,
   Search,
@@ -28,6 +29,7 @@ import type {
   TrendCondition,
 } from '../types/margin';
 import { formatPercent, formatRatio, formatYen } from '../utils/format';
+import type { ScreenerPatrolContext } from '../utils/navigation';
 import {
   applyScreenerFilter,
   BUILT_IN_SCREENER_PRESETS,
@@ -46,7 +48,18 @@ import { ScreenerMap } from './ScreenerMap';
 
 interface ScreenerViewProps {
   allRows: ScreenerRow[];
-  onSelectStock: (code: string) => void;
+  filter: ScreenerFilter;
+  onChangeFilter: (next: ScreenerFilter) => void;
+  activePresetId: string | null;
+  onChangeActivePresetId: (id: string | null) => void;
+  sortKey: ScreenerSortKey;
+  onChangeSortKey: (key: ScreenerSortKey) => void;
+  sortDir: 'asc' | 'desc';
+  onChangeSortDir: (dir: 'asc' | 'desc') => void;
+  onSelectStock: (
+    code: string,
+    patrolContext?: ScreenerPatrolContext | null
+  ) => void;
   onOpenAutoUpdate: () => void;
 }
 
@@ -160,44 +173,46 @@ function shortDiagnosisLabel(fullLabel: string): string {
 
 export function ScreenerView({
   allRows,
+  filter,
+  onChangeFilter,
+  activePresetId,
+  onChangeActivePresetId,
+  sortKey,
+  onChangeSortKey,
+  sortDir,
+  onChangeSortDir,
   onSelectStock,
   onOpenAutoUpdate,
 }: ScreenerViewProps) {
-  const [filter, setFilter] = useState<ScreenerFilter>(() =>
-    createDefaultScreenerFilter()
-  );
-  const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [savedPresets, setSavedPresets] = useState<SavedScreenerPreset[]>(() =>
     loadSavedScreenerPresets()
   );
   const [presetNameInput, setPresetNameInput] = useState('');
   const [isFilterOpen, setIsFilterOpen] = useState(true);
-  const [sortKey, setSortKey] = useState<ScreenerSortKey>('ratio');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   const updateFilter = (patch: Partial<ScreenerFilter>) => {
-    setActivePresetId(null);
-    setFilter((prev) => ({ ...prev, ...patch }));
+    onChangeActivePresetId(null);
+    onChangeFilter({ ...filter, ...patch });
   };
 
   const handleApplyBuiltIn = (presetId: string) => {
     const preset = BUILT_IN_SCREENER_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
     if (activePresetId === presetId) {
-      setActivePresetId(null);
-      setFilter(createDefaultScreenerFilter());
+      onChangeActivePresetId(null);
+      onChangeFilter(createDefaultScreenerFilter());
       return;
     }
-    setActivePresetId(presetId);
-    setFilter({
+    onChangeActivePresetId(presetId);
+    onChangeFilter({
       ...createDefaultScreenerFilter(),
       ...preset.filter,
     });
   };
 
   const handleApplySaved = (preset: SavedScreenerPreset) => {
-    setActivePresetId(`saved:${preset.id}`);
-    setFilter({
+    onChangeActivePresetId(`saved:${preset.id}`);
+    onChangeFilter({
       ...createDefaultScreenerFilter(),
       ...preset.filter,
     });
@@ -215,7 +230,7 @@ export function ScreenerView({
     const next = [newPreset, ...savedPresets];
     setSavedPresets(next);
     saveSavedScreenerPresets(next);
-    setActivePresetId(`saved:${newPreset.id}`);
+    onChangeActivePresetId(`saved:${newPreset.id}`);
     setPresetNameInput('');
   };
 
@@ -224,23 +239,23 @@ export function ScreenerView({
     setSavedPresets(next);
     saveSavedScreenerPresets(next);
     if (activePresetId === `saved:${id}`) {
-      setActivePresetId(null);
+      onChangeActivePresetId(null);
     }
   };
 
   const handleReset = () => {
-    setActivePresetId(null);
-    setFilter(createDefaultScreenerFilter());
+    onChangeActivePresetId(null);
+    onChangeFilter(createDefaultScreenerFilter());
   };
 
   const handleSort = (key: ScreenerSortKey) => {
     if (sortKey === key) {
-      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+      onChangeSortDir(sortDir === 'asc' ? 'desc' : 'asc');
       return;
     }
-    setSortKey(key);
+    onChangeSortKey(key);
     // コード・銘柄名・信用倍率は昇順スタート、それ以外は降順スタート
-    setSortDir(
+    onChangeSortDir(
       key === 'code' || key === 'name' || key === 'ratio' ? 'asc' : 'desc'
     );
   };
@@ -273,6 +288,34 @@ export function ScreenerView({
 
   const hasActiveFilter = isFilterActive(filter);
 
+  const currentPatrolLabel = useMemo(() => {
+    if (activePresetId) {
+      if (activePresetId.startsWith('saved:')) {
+        const savedId = activePresetId.slice('saved:'.length);
+        const saved = savedPresets.find((p) => p.id === savedId);
+        if (saved) return saved.name;
+      } else {
+        const builtIn = BUILT_IN_SCREENER_PRESETS.find((p) => p.id === activePresetId);
+        if (builtIn) return builtIn.name;
+      }
+    }
+    return hasActiveFilter ? 'スクリーナー抽出' : 'スクリーナー順';
+  }, [activePresetId, savedPresets, hasActiveFilter]);
+
+  const buildPatrolContext = (): ScreenerPatrolContext => ({
+    label: currentPatrolLabel,
+    codes: sortedRows.map((r) => r.code),
+  });
+
+  const handleRowOrMapSelect = (code: string) => {
+    onSelectStock(code, hasActiveFilter ? buildPatrolContext() : null);
+  };
+
+  const handleStartPatrol = () => {
+    if (sortedRows.length === 0) return;
+    onSelectStock(sortedRows[0].code, buildPatrolContext());
+  };
+
   return (
     <div className="space-y-6">
       {/* 戦略プリセット & マイ条件 */}
@@ -292,6 +335,15 @@ export function ScreenerView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleStartPatrol}
+              disabled={sortedRows.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+            >
+              <Play className="h-3.5 w-3.5" />
+              {hasActiveFilter ? '抽出結果をグラフ巡回' : 'この順でグラフ巡回'}
+            </button>
             {hasActiveFilter && (
               <button
                 type="button"
@@ -771,7 +823,7 @@ export function ScreenerView({
       <ScreenerMap
         allRows={allRows}
         matchedCodes={matchedCodes}
-        onSelectStock={onSelectStock}
+        onSelectStock={handleRowOrMapSelect}
       />
 
       {/* 横断比較テーブル */}
@@ -947,7 +999,7 @@ export function ScreenerView({
                   return (
                     <tr
                       key={row.code}
-                      onClick={() => onSelectStock(row.code)}
+                      onClick={() => handleRowOrMapSelect(row.code)}
                       className="group cursor-pointer bg-slate-900 transition hover:bg-slate-800/70"
                     >
                       <td className="sticky left-0 z-10 max-w-[180px] bg-slate-900 px-3 py-2.5 text-left transition group-hover:bg-slate-800/90">

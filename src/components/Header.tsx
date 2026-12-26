@@ -69,7 +69,7 @@ export function Header({
 
   return (
     <>
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
+      <header className="border-b border-slate-800/80 bg-slate-950/90 backdrop-blur lg:sticky lg:top-0 lg:z-30">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-3.5 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
           {/* 左側：タイトルとアクティブ銘柄情報 */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

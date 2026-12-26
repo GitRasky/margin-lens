@@ -12,6 +12,8 @@ export const STORAGE_KEY = 'margin_lens_stocks_v1';
 export const ACTIVE_CODE_STORAGE_KEY = 'margin_lens_active_code_v1';
 export const CLOUD_SYNC_CONFIG_KEY = 'margin_lens_cloud_sync_v1';
 export const SORT_OPTION_STORAGE_KEY = 'margin_lens_sort_option_v1';
+export const CHART_FOCUS_MODE_KEY = 'margin_lens_chart_focus_mode_v1';
+export const PC_SIDEBAR_OPEN_KEY = 'margin_lens_pc_sidebar_open_v1';
 
 const VALID_SORT_OPTIONS: StockSortOption[] = [
   'code_asc',
@@ -49,6 +51,66 @@ export function saveSortOption(option: StockSortOption): void {
       return;
     }
     window.localStorage.setItem(SORT_OPTION_STORAGE_KEY, option);
+  } catch {
+    // ストレージ書き込み不可環境では無視する
+  }
+}
+
+/**
+ * グラフ優先モードの有効/無効を読み込む
+ */
+export function loadChartFocusMode(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return false;
+    }
+    return window.localStorage.getItem(CHART_FOCUS_MODE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * グラフ優先モードの有効/無効を保存する
+ */
+export function saveChartFocusMode(enabled: boolean): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    window.localStorage.setItem(CHART_FOCUS_MODE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // ストレージ書き込み不可環境では無視する
+  }
+}
+
+/**
+ * PC向け左サイドバーの開閉状態を読み込む（デフォルト: 開）
+ */
+export function loadPcSidebarOpen(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return true;
+    }
+    const raw = window.localStorage.getItem(PC_SIDEBAR_OPEN_KEY);
+    if (raw === 'false') {
+      return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * PC向け左サイドバーの開閉状態を保存する
+ */
+export function savePcSidebarOpen(open: boolean): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    window.localStorage.setItem(PC_SIDEBAR_OPEN_KEY, open ? 'true' : 'false');
   } catch {
     // ストレージ書き込み不可環境では無視する
   }

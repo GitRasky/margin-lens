@@ -4,9 +4,15 @@ import type { ToastMessage } from '../types/margin';
 interface ToastContainerProps {
   toasts: ToastMessage[];
   onDismiss: (id: string) => void;
+  /** 下部フローティング巡回バーとの重なりを避けるために位置を持ち上げる */
+  offsetBottom?: boolean;
 }
 
-export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
+export function ToastContainer({
+  toasts,
+  onDismiss,
+  offsetBottom = false,
+}: ToastContainerProps) {
   if (toasts.length === 0) {
     return null;
   }
@@ -14,7 +20,9 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
   return (
     <div
       aria-live="polite"
-      className="fixed right-4 bottom-4 z-50 flex w-full max-w-md flex-col gap-2 px-4 sm:px-0"
+      className={`fixed right-4 z-50 flex w-full max-w-md flex-col gap-2 px-4 sm:px-0 ${
+        offsetBottom ? 'bottom-24 sm:bottom-20' : 'bottom-4'
+      }`}
     >
       {toasts.map((toast) => {
         const styleMap = {
